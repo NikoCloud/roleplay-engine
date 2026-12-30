@@ -38,6 +38,7 @@ Code owns the world state and the change log. The model writes dialogue and beha
 - [Full design](docs/design.md)
 - [Market research](docs/market-research.md)
 - [Card importer spec](docs/importer-spec.md)
+- [Parameter and trait matching](docs/parameter-trait-matching.md)
 
 ## Chat test app
 
