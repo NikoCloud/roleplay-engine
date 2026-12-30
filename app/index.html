@@ -21,17 +21,34 @@
     </section>
 
     <section class="panel chat-panel">
-      <div class="chat-header">
-        <h2>Chat</h2>
-        <button id="resetBtn" type="button">Reset</button>
+      <div class="tabs">
+        <button id="chatTab" class="active" type="button">Chat</button>
+        <button id="paramsTab" type="button">Parameters</button>
       </div>
-      <div id="messages" class="messages" aria-live="polite"></div>
-      <div class="composer">
-        <textarea id="input" rows="3" placeholder="Write a turn…"></textarea>
-        <label><input id="mock" type="checkbox"> Mock replies</label>
-        <div class="buttons">
-          <button id="sendBtn" type="button">Send</button>
+
+      <div id="chatView">
+        <div class="chat-header">
+          <h2>Chat</h2>
+          <button id="resetBtn" type="button">Reset</button>
         </div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div class="composer">
+          <textarea id="input" rows="3" placeholder="Write a turn…"></textarea>
+          <label><input id="mock" type="checkbox"> Mock replies</label>
+          <div class="buttons">
+            <button id="sendBtn" type="button">Send</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="paramsView" class="hidden">
+        <h2>Parameters</h2>
+        <p class="meta">Blank = not set. Unset parameters are omitted from the API request.</p>
+        <div id="parameterRows"></div>
+        <div class="buttons">
+          <button id="saveParamsBtn" type="button">Save parameters</button>
+        </div>
+        <div id="paramsStatus" class="meta"></div>
       </div>
     </section>
   </main>

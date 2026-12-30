@@ -6,10 +6,29 @@ const inputEl = document.getElementById('input');
 const sendBtn = document.getElementById('sendBtn');
 const resetBtn = document.getElementById('resetBtn');
 const mockEl = document.getElementById('mock');
+const chatTab = document.getElementById('chatTab');
+const paramsTab = document.getElementById('paramsTab');
+const chatView = document.getElementById('chatView');
+const paramsView = document.getElementById('paramsView');
+const parameterRows = document.getElementById('parameterRows');
+const saveParamsBtn = document.getElementById('saveParamsBtn');
+const paramsStatus = document.getElementById('paramsStatus');
+
+const PARAM_ORDER = [
+  'model', 'temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty',
+  'max_tokens', 'stream', 'reasoning_effort', 'seed', 'frequency_penalty',
+  'presence_penalty', 'stop', 'logit_bias', 'thinking_budget'
+];
+const NUMERIC_PARAMS = new Set([
+  'temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty',
+  'max_tokens', 'seed', 'frequency_penalty', 'presence_penalty', 'thinking_budget'
+]);
+const INTEGER_PARAMS = new Set(['top_k', 'max_tokens', 'seed', 'thinking_budget']);
 
 let cards = [];
 let currentCard = null;
 let messages = [];
+let settings = {};
 
 function addMessage(role, content, reasoning = '') {
   messages.push({ role, content, reasoning });
@@ -88,6 +107,84 @@ async function loadCards() {
   }
 }
 
+function showTab(tab) {
+  const isChat = tab === 'chat';
+  chatView.classList.toggle('hidden', !isChat);
+  paramsView.classList.toggle('hidden', isChat);
+  chatTab.classList.toggle('active', isChat);
+  paramsTab.classList.toggle('active', !isChat);
+}
+
+function renderParameters() {
+  parameterRows.innerHTML = '';
+  for (const key of PARAM_ORDER) {
+    const row = document.createElement('div');
+    row.className = 'param-row';
+    const label = document.createElement('label');
+    label.textContent = key;
+    const input = document.createElement('input');
+    input.id = `param-${key}`;
+    input.dataset.param = key;
+    const status = document.createElement('div');
+    status.className = 'param-status';
+    if (key === 'stream') {
+      input.type = 'checkbox';
+      input.checked = Boolean(settings[key]);
+    } else if (NUMERIC_PARAMS.has(key)) {
+      input.type = 'number';
+      input.step = INTEGER_PARAMS.has(key) ? '1' : 'any';
+      input.value = settings[key] === null || settings[key] === undefined ? '' : settings[key];
+    } else {
+      input.type = 'text';
+      input.value = settings[key] === null || settings[key] === undefined ? '' : settings[key];
+      if (key === 'stop' && Array.isArray(settings[key])) input.value = settings[key].join(', ');
+      if (key === 'logit_bias' && settings[key] && typeof settings[key] === 'object') input.value = JSON.stringify(settings[key]);
+    }
+    const isSet = settings[key] !== null && settings[key] !== undefined && settings[key] !== '';
+    status.textContent = isSet ? 'set' : 'not set';
+    row.appendChild(label);
+    row.appendChild(input);
+    row.appendChild(status);
+    parameterRows.appendChild(row);
+  }
+}
+
+async function loadParameters() {
+  const resp = await fetch('/api/parameters');
+  settings = await resp.json();
+  renderParameters();
+}
+
+async function saveParameters() {
+  const updated = {};
+  for (const key of PARAM_ORDER) {
+    const input = document.getElementById(`param-${key}`);
+    if (!input) continue;
+    if (key === 'stream') {
+      updated[key] = input.checked;
+      continue;
+    }
+    const raw = input.value.trim();
+    if (raw === '') {
+      updated[key] = null;
+    } else if (NUMERIC_PARAMS.has(key)) {
+      updated[key] = Number(raw);
+    } else {
+      updated[key] = raw;
+    }
+  }
+  const resp = await fetch('/api/parameters', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(updated),
+  });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  settings = data;
+  renderParameters();
+  paramsStatus.textContent = 'Saved.';
+}
+
 async function requestReply(reroll = false, targetIndex = null) {
   sendBtn.disabled = true;
   document.querySelectorAll('.reroll-turn').forEach(button => { button.disabled = true; });
@@ -155,6 +252,11 @@ cardSelect.addEventListener('change', () => {
 });
 sendBtn.addEventListener('click', sendMessage);
 resetBtn.addEventListener('click', resetChat);
+chatTab.addEventListener('click', () => showTab('chat'));
+paramsTab.addEventListener('click', () => showTab('params'));
+saveParamsBtn.addEventListener('click', () => {
+  saveParameters().catch(err => { paramsStatus.textContent = `Error: ${err.message}`; });
+});
 inputEl.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
@@ -162,6 +264,6 @@ inputEl.addEventListener('keydown', (event) => {
   }
 });
 
-loadCards().catch(err => {
-  cardMeta.textContent = `Error loading cards: ${err.message}`;
+Promise.all([loadCards(), loadParameters()]).catch(err => {
+  cardMeta.textContent = `Error loading app: ${err.message}`;
 });

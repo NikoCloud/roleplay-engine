@@ -48,4 +48,4 @@ Run the stdlib Python server from the repo root:
 python app/server.py
 ```
 
-Open `http://127.0.0.1:8765/`. On CachyOS, use `HOST=0.0.0.0 python3 app/server.py` and open the box’s tailnet URL on port `8765`. The app includes card import metadata, trait/evidence display, mock replies, and live chat through Radiance. Responses are capped at **2048 tokens**; each assistant reply has a **Reroll** button that regenerates that turn in place with a new seed, preserving later turns.
+Open `http://127.0.0.1:8765/`. On CachyOS, use `HOST=0.0.0.0 python3 app/server.py` and open the box’s tailnet URL on port `8765`. The app includes card import metadata, trait/evidence display, mock replies, and live chat through Radiance. Responses are capped at **2048 tokens**; each assistant reply has a **Reroll** button that regenerates that turn in place with a new seed, preserving later turns. The **Parameters** tab shows every parameter, including unset ones; blank values are omitted from the API request and saved settings live in `app/settings.json`.
