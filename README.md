@@ -37,3 +37,14 @@ Code owns the world state and the change log. The model writes dialogue and beha
 
 - [Full design](docs/design.md)
 - [Market research](docs/market-research.md)
+- [Card importer spec](docs/importer-spec.md)
+
+## Chat test app
+
+Run the stdlib Python server from the repo root:
+
+```bash
+python app/server.py
+```
+
+Open `http://127.0.0.1:8765/`. On CachyOS, use `HOST=0.0.0.0 python3 app/server.py` and open the box’s tailnet URL on port `8765`. The app includes card import metadata, trait/evidence display, mock replies, and live chat through Radiance.

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Roleplay Engine — Chat Test</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Roleplay Engine — Chat Test</h1>
+    <span class="badge">Uniform treatment · no censorship</span>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Card</h2>
+      <select id="cardSelect"></select>
+      <div id="cardMeta" class="meta"></div>
+      <div id="traits" class="traits"></div>
+    </section>
+
+    <section class="panel chat-panel">
+      <div class="chat-header">
+        <h2>Chat</h2>
+        <button id="resetBtn" type="button">Reset</button>
+      </div>
+      <div id="messages" class="messages" aria-live="polite"></div>
+      <div class="composer">
+        <textarea id="input" rows="3" placeholder="Write a turn…"></textarea>
+        <label><input id="mock" type="checkbox"> Mock replies</label>
+        <button id="sendBtn" type="button">Send</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
