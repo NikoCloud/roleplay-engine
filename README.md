@@ -1,0 +1,39 @@
+# Roleplay Engine
+
+**Status:** design phase. Everything in the design documents is theory until it is built and tested.
+
+## Core rule
+
+**The engine tells the character the truth about their situation. The model decides what they do with it.**
+
+Code owns the world state and the change log. The model writes dialogue and behavior, including the unexpected.
+
+## What we know we need
+
+- **World state in code:** places, movement, items, clothing, objects, story time and a log of every change.
+- **Per-character mind:** attention, memory, feelings, relationships and voice. Memory fades by **story time**, not the real clock.
+- **A short brief:** only what the character currently knows. The original card is not resent on every turn.
+- **Four input parts:** Speech, Action, Thought and Direction. Thoughts stay out of the character model until the story reveals them.
+- **Portable characters:** card import and V3 Plus export, with traits and engine settings traveling in the card while playthrough data stays private.
+- **Small-model target:** code keeps the structure; the model names events and writes replies. Up to three model calls per turn is the current design target.
+- **Undo and regeneration:** movement, items, feelings and clock changes can be reversed.
+
+## First build order
+
+1. Write the first 12 traits and examples.
+2. Test the card importer on detailed, sparse and messy cards.
+3. Build places and movement: car, lobby and theater.
+4. Build the story clock: travel, activities and skipping ahead.
+5. Build memory: attention, fading and cues.
+6. Build the V3 Plus exporter and test a clean round trip.
+
+## First proofs
+
+- The places test compares chat history only, history plus an ASCII map, history plus plain facts, and history plus both.
+- The memory test uses the ring scene: one character remembers the moment and the other does not, without either prompt saying how to feel.
+- Small models are the target, not an afterthought.
+
+## Documents
+
+- [Full design](docs/design.md)
+- [Market research](docs/market-research.md)
