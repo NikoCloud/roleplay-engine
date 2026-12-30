@@ -30,6 +30,7 @@ button.secondary { background: #374151; }
 .message.user { justify-self: end; background: #2563eb; }
 .message.assistant { justify-self: start; background: #374151; }
 .message .reasoning { margin-top: 8px; color: #aab4c3; font-size: 12px; }
+.reroll-turn { margin-top: 8px; padding: 4px 8px; font-size: 12px; }
 .composer { display: grid; gap: 8px; margin-top: 8px; }
 .composer label { color: #aab4c3; font-size: 13px; }
 .buttons { display: flex; gap: 8px; }
