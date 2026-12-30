@@ -18,7 +18,13 @@ Code owns the world state and the change log. The model writes dialogue and beha
 - **Small-model target:** code keeps the structure; the model names events and writes replies. Up to three model calls per turn is the current design target.
 - **Undo and regeneration:** movement, items, feelings and clock changes can be reversed.
 
+## First milestone
+
+**From opening the app to a character's first message in under a minute**, when a model is already running. Connect one model, and the AI helps with the rest of the setup.
+
 ## First build order
+
+After the first milestone:
 
 1. Write the first 12 traits and examples.
 2. Test the card importer on detailed, sparse and messy cards.

@@ -68,7 +68,9 @@ Five parts are ready to build, nine need more detail, and three are still open. 
 | Close contact | Open | Its own design, after places work |
 | Passing time | Half-mapped | How long common activities take, and how fast each feeling settles |
 | Several characters at once | Open | Turn-taking and life off screen |
-| Chat app | Open | Which project to fork, or a SillyTavern add-on first |
+| Chat app | Half-mapped | Our own Flutter app. The look, and which platforms come first |
+| AI-led setup | Half-mapped | How small a model can run it, and what the guide is like |
+| Character background | Mapped | Whether text stays readable on every kind of art |
 
 These parts were designed later, and the system map above doesn’t show them yet:
 
@@ -84,6 +86,46 @@ These parts were designed later, and the system map above doesn’t show them ye
 | Reaching outside the story | Open | Not part of the first version |
 
 **Known conflict:** some rules say a bad reply is regenerated, but streaming shows the text while it’s being written. One idea to try is checking each sentence before the screen gets to it, since the model should be ahead of the screen.
+
+## The app: getting started
+
+**Connect one model, and the app stops being a settings screen and starts being a conversation.**
+
+An AI app shouldn't need another AI, or a guide, to set it up. The app should be light, stay out of the way and feel polished before the deeper engine features are added.
+
+### First milestone
+
+**From opening the app to a character's first message in under a minute**, when a model is already running. This is a target to test, not a promise.
+
+### How setup goes
+
+1. **One screen without AI.** The app looks for a model server on the device or the local network. If it finds none, the user pastes an address or a key. The app works out the type, tests it and moves on.
+2. **A guide character says hello in the real chat screen.** The user can drop in a card, describe someone or pick a starter character.
+3. **They start playing.** Voice, images and themes come up when they're wanted, not as setup steps.
+4. **The guide stays available.** Later, "make the text bigger" or "she talks too much" works by asking.
+
+Setup also teaches the app, because the user is already in the chat and using the four buttons.
+
+### Rules
+
+- **The AI picks and code does the work.** It chooses from a short, fixed list of changes, so a small model can manage it.
+- **Every choice also has a button.** A weak model, a refusal or a lost connection never leaves anyone stuck.
+- **The model never sees a key or password.** Code handles those.
+- **Every change is shown, with an undo.**
+- **Cards can't change settings.** Only the user's own messages to the guide can.
+
+**Test:** someone who has never seen the app gets to a first message without help. Repeat it with the smallest supported model, and again with the model disconnected after step 1.
+
+### The character is the background
+
+The card's art fills the background of the conversation, so it's always clear who you're talking to.
+
+- **Text stays readable on any art.** The app softly darkens behind the text and can take its colors from the picture.
+- **In a group scene**, the background could follow whoever is speaking. To try.
+- **Characters without art** get a simple color backdrop.
+- **A theme can turn it off.**
+
+**Test:** bright, dark and busy pictures all pass a contrast check, on a phone and on a computer.
 
 ## What happens each turn
 
@@ -639,6 +681,8 @@ If the user replies early, the engine finishes the current job and anything left
 ## Build order and tests
 
 Each step has one test, and the next step starts when it passes.
+
+**Before step 1: the first chat.** Setup, a basic card import and a polished chat screen, as described in “The app: getting started”. The steps below build on that.
 
 1. **Trait list.** Write about 12 traits, each with choices and an example.
    - Test: you can fill it in by hand for three cards, and the characters feel right.
