@@ -1,0 +1,45 @@
+<button id="reroll-turn" type="button" style="margin-top:8px;padding:4px 8px;border:0;border-radius:8px;background:#374151;color:white;font-size:12px;cursor:pointer;">Reroll</button>
+<script>
+(() => {
+  const button = document.getElementById('reroll-turn');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const current = await tavo.message.current();
+      if (!current) throw new Error('No current message');
+
+      let history = [];
+      if (current.floor !== undefined) {
+        history = await tavo.message.find(0, current.floor - 1, { hidden: false }) || [];
+      }
+      if (!history.length) {
+        history = await tavo.message.find(-2, -1, { hidden: false }) || [];
+      }
+      const userMessage = [...history].reverse().find(message => message.role === 'user');
+      if (!userMessage) throw new Error('No preceding user message');
+
+      let saved = {};
+      try {
+        saved = await tavo.variable.get('roleplay.parameters') || {};
+      } catch (e) {
+        saved = {};
+      }
+      const settings = {
+        temperature: saved.temperature ?? 1.0,
+        topP: saved.top_p ?? 1.0,
+        maxCompletionTokens: saved.max_tokens ?? 2048
+      };
+      const prompt = history
+        .map(message => `${message.role === 'user' ? 'User' : 'Character'}: ${message.content}`)
+        .join('\n');
+      const text = await tavo.text.generate(prompt, { context: false, settings });
+      await tavo.message.variant.create(current.id, { content: text }, { select: true });
+      await tavo.utils.toast('Reroll saved as a new variant.');
+    } catch (e) {
+      await tavo.utils.toast(`Reroll failed: ${e.message}`);
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();
+</script>

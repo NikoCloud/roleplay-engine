@@ -1,0 +1,31 @@
+{
+  "id": "com.niko.roleplay-engine",
+  "name": "Roleplay Engine",
+  "version": "0.1.0",
+  "specVersion": 1,
+  "minAppVersion": "1.17.0",
+  "author": "NikoCloud",
+  "description": "Tavo starting point for the roleplay engine: editable parameters panel and per-turn reroll buttons.",
+  "permissions": ["input", "message", "generate", "variable", "file", "network"],
+  "entry": "entry.js",
+  "contributes": {
+    "sidebar": [
+      {
+        "id": "open-parameters",
+        "label": "Parameters"
+      }
+    ],
+    "htmlFragments": [
+      {
+        "id": "parameters-panel",
+        "src": "ui/parameters.html",
+        "mount": "/chat/body/end"
+      },
+      {
+        "id": "reroll-button",
+        "src": "ui/reroll.html",
+        "mount": "/messages/end?role=character"
+      }
+    ]
+  }
+}

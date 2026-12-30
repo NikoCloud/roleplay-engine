@@ -1,0 +1,113 @@
+<details id="roleplay-parameters" style="margin:12px 0;padding:12px;border:1px solid #3a4250;border-radius:12px;background:#1b1f27;color:#e8e8e8;font-family:system-ui,sans-serif;">
+  <summary style="cursor:pointer;font-weight:600;">Parameters</summary>
+  <p style="color:#aab4c3;font-size:13px;">Blank = not set. Unset values are omitted from generation requests.</p>
+  <div id="param-fields"></div>
+  <button id="save-params" type="button" style="margin-top:8px;padding:8px 12px;border:0;border-radius:8px;background:#3b82f6;color:white;cursor:pointer;">Save parameters</button>
+  <div id="param-status" style="margin-top:8px;color:#aab4c3;font-size:13px;"></div>
+</details>
+<script>
+(() => {
+  const PARAM_ORDER = [
+    'model', 'temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty',
+    'max_tokens', 'stream', 'reasoning_effort', 'seed', 'frequency_penalty',
+    'presence_penalty', 'stop', 'logit_bias', 'thinking_budget'
+  ];
+  const NUMERIC = new Set([
+    'temperature', 'top_p', 'top_k', 'min_p', 'repetition_penalty',
+    'max_tokens', 'seed', 'frequency_penalty', 'presence_penalty', 'thinking_budget'
+  ]);
+  const INTEGER = new Set(['top_k', 'max_tokens', 'seed', 'thinking_budget']);
+  const DEFAULTS = {
+    model: 'mistral5-nano-95b-heretic',
+    temperature: 1.0,
+    top_p: 1.0,
+    top_k: 0,
+    min_p: 0.005,
+    repetition_penalty: 1.0,
+    max_tokens: 2048,
+    stream: false,
+    reasoning_effort: 'low',
+    seed: null,
+    frequency_penalty: null,
+    presence_penalty: null,
+    stop: null,
+    logit_bias: null,
+    thinking_budget: null
+  };
+
+  const fields = document.getElementById('param-fields');
+  const status = document.getElementById('param-status');
+
+  function isSet(value) {
+    return value !== null && value !== undefined && value !== '';
+  }
+
+  function makeRow(key, value) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:grid;grid-template-columns:180px 1fr 80px;gap:8px;align-items:center;margin-bottom:8px;';
+    const label = document.createElement('label');
+    label.textContent = key;
+    const input = document.createElement('input');
+    input.id = `param-${key}`;
+    input.dataset.param = key;
+    input.style.cssText = 'width:100%;background:#111318;color:#e8e8e8;border:1px solid #3a4250;border-radius:8px;padding:8px;';
+    if (key === 'stream') {
+      input.type = 'checkbox';
+      input.checked = Boolean(value);
+    } else if (NUMERIC.has(key)) {
+      input.type = 'number';
+      input.step = INTEGER.has(key) ? '1' : 'any';
+      input.value = isSet(value) ? value : '';
+    } else {
+      input.type = 'text';
+      if (key === 'stop' && Array.isArray(value)) input.value = value.join(', ');
+      else if (key === 'logit_bias' && value && typeof value === 'object') input.value = JSON.stringify(value);
+      else input.value = isSet(value) ? value : '';
+    }
+    const state = document.createElement('div');
+    state.style.cssText = 'color:#aab4c3;font-size:12px;';
+    state.textContent = isSet(value) ? 'set' : 'not set';
+    row.appendChild(label);
+    row.appendChild(input);
+    row.appendChild(state);
+    fields.appendChild(row);
+  }
+
+  async function load() {
+    let saved = {};
+    try {
+      saved = await tavo.variable.get('roleplay.parameters') || {};
+    } catch (e) {
+      status.textContent = `Could not load saved parameters: ${e.message}`;
+    }
+    const values = { ...DEFAULTS, ...saved };
+    fields.innerHTML = '';
+    for (const key of PARAM_ORDER) makeRow(key, values[key]);
+  }
+
+  async function save() {
+    const updated = {};
+    for (const key of PARAM_ORDER) {
+      const input = document.getElementById(`param-${key}`);
+      if (!input) continue;
+      if (key === 'stream') {
+        updated[key] = input.checked;
+        continue;
+      }
+      const raw = input.value.trim();
+      if (raw === '') updated[key] = null;
+      else if (NUMERIC.has(key)) updated[key] = Number(raw);
+      else updated[key] = raw;
+    }
+    try {
+      await tavo.variable.set('roleplay.parameters', updated);
+      status.textContent = 'Saved.';
+    } catch (e) {
+      status.textContent = `Save failed: ${e.message}`;
+    }
+  }
+
+  document.getElementById('save-params').addEventListener('click', save);
+  load();
+})();
+</script>
