@@ -3,6 +3,7 @@
 
 import json
 import os
+import random
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -42,12 +43,17 @@ def card_system_prompt(card, raw):
     )
 
 
-def mock_reply(card, messages):
+def mock_reply(card, messages, seed=None):
     last = messages[-1]["content"] if messages else ""
-    return f"*{card['name']} considers your words.* “{last[:80]} — tell me more.”"
+    templates = [
+        f"*{card['name']} considers your words.* “{last[:80]} — tell me more.”",
+        f"*{card['name']} tilts their head.* “Go on — I’m listening.”",
+        f"*{card['name']} smiles.* “That’s interesting. What happened next?”",
+    ]
+    return templates[(seed or 0) % len(templates)]
 
 
-def call_radiance(card, raw, messages):
+def call_radiance(card, raw, messages, seed=None):
     payload = {
         "model": MODEL,
         "messages": [{"role": "system", "content": card_system_prompt(card, raw)}] + messages,
@@ -56,10 +62,12 @@ def call_radiance(card, raw, messages):
         "top_k": 0,
         "min_p": 0.005,
         "repetition_penalty": 1.0,
-        "max_tokens": 512,
+        "max_tokens": 2048,
         "stream": False,
         "reasoning_effort": "low",
     }
+    if seed is not None:
+        payload["seed"] = seed
     req = urllib.request.Request(
         f"{RADIANCE_URL}/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
@@ -67,10 +75,12 @@ def call_radiance(card, raw, messages):
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
         data = json.loads(resp.read().decode("utf-8"))
-    message = data.get("choices", [{}])[0].get("message", {})
+    choice = data.get("choices", [{}])[0]
+    message = choice.get("message", {})
     return {
         "content": message.get("content") or "",
         "reasoning": message.get("reasoning") or message.get("reasoning_content") or "",
+        "finish_reason": choice.get("finish_reason") or "",
     }
 
 
@@ -106,11 +116,15 @@ class Handler(SimpleHTTPRequestHandler):
             card_id = body.get("card_id")
             messages = body.get("messages") or []
             mock = bool(body.get("mock"))
+            reroll = bool(body.get("reroll"))
+            seed = body.get("seed")
+            if reroll and seed is None:
+                seed = random.randint(0, 2147483647)
             card, raw = load_card(card_id)
             if mock:
-                reply = {"content": mock_reply(card, messages), "reasoning": ""}
+                reply = {"content": mock_reply(card, messages, seed), "reasoning": ""}
             else:
-                reply = call_radiance(card, raw, messages)
+                reply = call_radiance(card, raw, messages, seed)
             self.send_json(200, reply)
         except KeyError:
             self.send_json(400, {"error": "unknown card"})

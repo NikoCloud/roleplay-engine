@@ -4,6 +4,7 @@ const traitsEl = document.getElementById('traits');
 const messagesEl = document.getElementById('messages');
 const inputEl = document.getElementById('input');
 const sendBtn = document.getElementById('sendBtn');
+const rerollBtn = document.getElementById('rerollBtn');
 const resetBtn = document.getElementById('resetBtn');
 const mockEl = document.getElementById('mock');
 
@@ -79,17 +80,16 @@ async function loadCards() {
   }
 }
 
-async function sendMessage() {
-  const text = inputEl.value.trim();
-  if (!text || !currentCard) return;
-  inputEl.value = '';
-  addMessage('user', text);
+async function requestReply(reroll = false) {
   sendBtn.disabled = true;
+  rerollBtn.disabled = true;
   try {
+    const payload = { card_id: currentCard.id, messages, mock: mockEl.checked, reroll };
+    if (reroll) payload.seed = Math.floor(Math.random() * 2147483647);
     const resp = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ card_id: currentCard.id, messages, mock: mockEl.checked }),
+      body: JSON.stringify(payload),
     });
     const data = await resp.json();
     if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
@@ -98,7 +98,30 @@ async function sendMessage() {
     addMessage('assistant', `Error: ${err.message}`);
   } finally {
     sendBtn.disabled = false;
+    rerollBtn.disabled = false;
   }
+}
+
+async function sendMessage() {
+  const text = inputEl.value.trim();
+  if (!text || !currentCard) return;
+  inputEl.value = '';
+  addMessage('user', text);
+  await requestReply(false);
+}
+
+async function rerollMessage() {
+  let lastUser = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') {
+      lastUser = i;
+      break;
+    }
+  }
+  if (lastUser < 0 || !currentCard) return;
+  messages = messages.slice(0, lastUser + 1);
+  renderMessages();
+  await requestReply(true);
 }
 
 function resetChat() {
@@ -114,6 +137,7 @@ cardSelect.addEventListener('change', () => {
   }
 });
 sendBtn.addEventListener('click', sendMessage);
+rerollBtn.addEventListener('click', rerollMessage);
 resetBtn.addEventListener('click', resetChat);
 inputEl.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey) {
