@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:engine/engine.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'helpers.dart';
@@ -111,6 +112,92 @@ void main() {
     });
   });
 
+  group('lore', () {
+    LoreEntry entry(String key, {bool always = false, int order = 0}) =>
+        LoreEntry(
+          name: key,
+          content: key * 10,
+          keys: [key],
+          always: always,
+          order: order,
+        );
+
+    test('whole words only, and always-on entries need no word', () {
+      final found = loreFor([
+        entry('art'),
+        entry('sea', always: true),
+        entry('Cat'),
+      ], 'my heart, the cat');
+      expect(found.map((lore) => lore.name), ['sea', 'Cat']);
+    });
+
+    test('the most important ones are kept when there is too much', () {
+      final found = loreFor(
+        [entry('one', order: 1), entry('two', order: 2)],
+        'one two',
+        limit: 30,
+      );
+      expect(found.single.name, 'two');
+    });
+
+    test('damaged and disabled entries are skipped', () {
+      for (final bad in [
+        null,
+        'text',
+        {'content': 5},
+        {'content': 'x', 'keys': <String>[]},
+        {
+          'content': 'x',
+          'keys': ['a'],
+          'enabled': false,
+        },
+      ]) {
+        expect(LoreEntry.fromJson(bad), isNull);
+      }
+    });
+  });
+
+  group('editing a card', () {
+    test('keeps every field the app does not know', () {
+      final from = CharacterCard.fromJson(
+        cardJson({
+          'name': 'A',
+          'description': 'Age: 30',
+          'creator': 'someone',
+          'extensions': {'other': 1},
+        }),
+      );
+      final edited = CharacterCard.write(
+        from: from,
+        name: 'B',
+        description: 'Age: 31',
+      );
+      expect(edited.name, 'B');
+      expect(edited.raw, contains('"creator":"someone"'));
+      expect(edited.raw, contains('"other":1'));
+      expect(edited.ageStatus, AgeStatus.adult);
+    });
+
+    test('no edit unlocks a locked character', () {
+      var card = CharacterCard.fromJson(
+        cardJson({'name': 'A', 'description': 'Age: 16'}),
+      );
+      for (var i = 0; i < 2; i++) {
+        card = CharacterCard.write(
+          from: card,
+          name: 'A',
+          description: 'Age: 25',
+        );
+        expect(card.ageStatus, AgeStatus.minor);
+      }
+    });
+
+    test('a new adult is unlocked', () {
+      final card = CharacterCard.write(name: 'A', description: 'Age: 25');
+      expect(card.ageStatus, AgeStatus.adult);
+    });
+  });
+
   group('prompt', () {
     test('no thought reaches the model in 20 turns', () {
       final messages = [
@@ -126,7 +213,7 @@ void main() {
       final sent = buildPrompt(
         card: adult,
         messages: messages,
-        userName: 'Sam',
+        persona: const Persona(name: 'Sam'),
       ).map((message) => message.content).join('\n');
       expect(sent, isNot(contains('secret')));
       expect(sent, contains('[Scene: rain19]'));
@@ -141,7 +228,6 @@ void main() {
           Message.user([const MessagePart(PartKind.speech, 'a')]),
           Message.user([const MessagePart(PartKind.speech, 'b')]),
         ],
-        userName: '',
       ).map((message) => message.role);
       expect(roles, ['system', 'user', 'assistant', 'user']);
     });
@@ -204,7 +290,11 @@ void main() {
   group('chat', () {
     late FakeServer server;
     late StoryStore store;
+    var persona = const Persona();
+    var settings = const ReplySettings();
     setUp(() async {
+      persona = const Persona(name: 'Sam');
+      settings = const ReplySettings();
       server = await FakeServer.start();
       store = StoryStore.inMemory();
     });
@@ -215,10 +305,14 @@ void main() {
 
     ChatSession open(CharacterCard card) => ChatSession(
       store: store,
-      chatId: store.startChat(store.addCharacter(card), greeting: 'Welcome.'),
+      chatId: store.startChat(
+        store.addCharacter(card),
+        greetings: ['Welcome.'],
+      ),
       card: card,
       connection: () => ModelConnection(address: server.address, model: 'tiny'),
-      userName: () => 'Sam',
+      persona: () => persona,
+      settings: () => settings,
     );
     Future<void> settle(ChatSession chat) async {
       while (chat.busy) {
@@ -363,11 +457,130 @@ void main() {
       await settle(grown);
     });
 
+    test('continue adds to the same message, and undo takes it back', () async {
+      final chat = open(adult)..send(say('hi'));
+      await settle(chat);
+      server.words = ['And', ' more.'];
+      chat.continueReply();
+      await settle(chat);
+      expect(chat.messages, hasLength(3));
+      expect(chat.messages.last.versions, ['Hello there. And more.']);
+      chat.undo();
+      expect(chat.messages.last.versions, ['Hello there.']);
+    });
+
+    test('a suggestion is only offered, and obeys the age lock', () async {
+      final chat = open(unclear);
+      server.words = ['*waves* Hi!'];
+      expect(partsFromText(await chat.suggest().last), const [
+        MessagePart(PartKind.action, 'waves'),
+        MessagePart(PartKind.speech, 'Hi!'),
+      ]);
+      expect(chat.messages, hasLength(1));
+      server.words = ['kiss me'];
+      await expectLater(chat.suggest().last, throwsA(isA<ModelException>()));
+    });
+
+    test('persona, note, lore and settings all reach the model', () async {
+      final card = CharacterCard.fromJson(
+        cardJson({
+          'name': 'Mara',
+          'description': 'Age: 34',
+          'character_book': {
+            'entries': [
+              {
+                'keys': ['harbor'],
+                'content': 'The harbor burned down.',
+              },
+              {
+                'keys': ['parrot'],
+                'content': 'The parrot is called Biscuit.',
+              },
+            ],
+          },
+        }),
+      );
+      persona = const Persona(name: 'Sam', about: 'A tired sailor.');
+      settings = const ReplySettings(temperature: 0.5);
+      final chat = open(card);
+      store.setChatNote(chat.chatId, 'Short replies.');
+      chat.send([
+        const MessagePart(PartKind.speech, 'Where is the harbor?'),
+        const MessagePart(PartKind.thought, 'I miss my parrot.'),
+      ]);
+      await settle(chat);
+      final sent = server.prompts.single;
+      expect(sent, contains('burned down'));
+      expect(sent, isNot(contains('Biscuit')));
+      expect(sent, contains('tired sailor'));
+      expect(sent, contains('Short replies.'));
+      expect(sent, contains('"temperature":0.5'));
+      expect(sent, isNot(contains('max_tokens')));
+      expect(chat.usedLore.single.name, 'harbor');
+    });
+
+    test('a persona under 18 locks the chat too', () {
+      persona = const Persona(about: 'Age: 16');
+      final chat = open(adult);
+      expect(chat.send(say('kiss me')), isFalse);
+      expect(chat.problem, contains('persona'));
+    });
+
+    test('a branch and its original never touch each other', () async {
+      final chat = open(adult)..send(say('hi'));
+      await settle(chat);
+      final before = shape(chat);
+      final branch = store.copyChat(chat.chatId, upTo: chat.messages[1].id);
+      expect(store.messages(branch), hasLength(2));
+      expect(store.canUndo(branch), isFalse);
+      store.addMessage(branch, 1, Message.user(say('elsewhere')));
+      expect(shape(chat), before);
+    });
+
+    test('a story file from 0.2.0 opens, with everything in it', () {
+      final folder = Directory.systemTemp.createTempSync('story');
+      final path = '${folder.path}/story.db';
+      final old = sqlite3.open(path)
+        ..execute('''
+          CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+          CREATE TABLE characters(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL, card TEXT NOT NULL, art BLOB);
+          CREATE TABLE chats(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            character_id INTEGER NOT NULL
+              REFERENCES characters(id) ON DELETE CASCADE,
+            used INTEGER NOT NULL);
+          CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+            body TEXT NOT NULL);
+          CREATE TABLE changes(id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+            turn INTEGER NOT NULL, message_id INTEGER NOT NULL,
+            before TEXT, after TEXT);
+          INSERT INTO characters(name, card) VALUES('A', '{"name":"A"}');
+          INSERT INTO chats(character_id, used) VALUES(1, 1);
+          INSERT INTO messages(chat_id, body)
+            VALUES(1, '{"versions":["Hi"],"active":0}');
+        ''')
+        ..userVersion = 1;
+      old.close();
+      final store = StoryStore.open(path);
+      expect(store.chats().single.preview, 'Hi');
+      store
+        ..pinChat(1, pinned: true)
+        ..renameChat(1, 'First night');
+      expect(store.chats().single.title, 'First night');
+      store.close();
+      folder.deleteSync(recursive: true);
+    });
+
     test('a story survives closing the app', () async {
       final folder = Directory.systemTemp.createTempSync('story');
       final path = '${folder.path}/story.db';
       final first = StoryStore.open(path);
-      final chat = first.startChat(first.addCharacter(adult), greeting: 'Hi');
+      final chat = first.startChat(
+        first.addCharacter(adult),
+        greetings: ['Hi'],
+      );
       first
         ..addMessage(chat, 1, Message.user(say('hello')))
         ..close();

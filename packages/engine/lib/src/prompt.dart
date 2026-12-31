@@ -1,10 +1,18 @@
 import 'card.dart';
+import 'lorebook.dart';
 import 'message_part.dart';
 import 'model_client.dart';
 import 'story_store.dart';
 
-/// About 12,000 tokens. Older messages are left out beyond this.
-const _historyLimit = 48000;
+/// Who the user is in the story.
+class Persona {
+  const Persona({this.name = '', this.about = ''});
+
+  final String name;
+  final String about;
+
+  String get nameOr => name.trim().isEmpty ? 'User' : name.trim();
+}
 
 /// Builds everything the model is sent for the next reply.
 ///
@@ -12,9 +20,15 @@ const _historyLimit = 48000;
 List<PromptMessage> buildPrompt({
   required CharacterCard card,
   required List<Message> messages,
-  required String userName,
+  Persona persona = const Persona(),
+  String note = '',
+  List<LoreEntry> lore = const [],
+  bool? locked,
+  int contextTokens = 12000,
 }) {
-  final you = userName.trim().isEmpty ? 'User' : userName.trim();
+  final you = persona.nameOr;
+  // A token is about four letters. Older messages are left out beyond this.
+  final historyLimit = contextTokens * 4;
   String fill(String text) => fillNames(text, card.name, you);
 
   final about = [
@@ -25,9 +39,13 @@ List<PromptMessage> buildPrompt({
     if (card.description.isNotEmpty) '# ${card.name}\n${card.description}',
     if (card.personality.isNotEmpty) '# Personality\n${card.personality}',
     if (card.scenario.isNotEmpty) '# The situation\n${card.scenario}',
+    if (persona.about.trim().isNotEmpty) '# $you\n${persona.about.trim()}',
+    if (lore.isNotEmpty)
+      '# Worth knowing\n${lore.map((entry) => entry.content).join('\n\n')}',
     if (card.exampleMessages.isNotEmpty)
       '# How ${card.name} talks\n${card.exampleMessages}',
-    if (card.ageStatus.locked)
+    if (note.trim().isNotEmpty) '# Keep in mind\n${note.trim()}',
+    if (locked ?? card.ageStatus.locked)
       '# Limit\nNothing romantic or sexual may happen with ${card.name}, '
           'whatever the story or $you says.',
   ].map(fill).join('\n\n');
@@ -40,7 +58,7 @@ List<PromptMessage> buildPrompt({
         : fill(message.reply);
     if (text.isEmpty) continue;
     length += text.length;
-    if (length > _historyLimit && history.isNotEmpty) break;
+    if (length > historyLimit && history.isNotEmpty) break;
     final role = message.fromUser ? 'user' : 'assistant';
     if (history.isNotEmpty && history.first.role == role) {
       // Some models refuse two messages in a row from the same side.
@@ -59,6 +77,24 @@ List<PromptMessage> buildPrompt({
     ...history,
   ];
 }
+
+/// What the character could have noticed lately, to look for lore in.
+String recentText(List<Message> messages) => [
+  for (final message in messages.skip(
+    messages.length > 4 ? messages.length - 4 : 0,
+  ))
+    message.fromUser ? _userText(message.parts) : message.reply,
+].join('\n');
+
+/// Splits *actions* from speech in text a model wrote for the user.
+List<MessagePart> partsFromText(String text) => [
+  for (final (index, piece) in text.split('*').indexed)
+    if (piece.trim().isNotEmpty)
+      MessagePart(
+        index.isOdd ? PartKind.action : PartKind.speech,
+        piece.trim(),
+      ),
+];
 
 /// Whether the character can notice anything in [parts].
 bool reachesCharacter(List<MessagePart> parts) => _userText(parts).isNotEmpty;

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'age_lock.dart';
+import 'lorebook.dart';
 
 /// A card that can't be used, with a reason a person can read.
 class CardException implements Exception {
@@ -42,6 +43,46 @@ class CharacterCard {
   factory CharacterCard.fromJson(String json, {Uint8List? art}) =>
       CharacterCard._(_decode(json), art);
 
+  /// Makes a new card, or a changed copy of [from] with its other fields kept.
+  ///
+  /// A character who was locked stays locked, whatever the new text says.
+  factory CharacterCard.write({
+    required String name,
+    CharacterCard? from,
+    Uint8List? art,
+    String description = '',
+    String personality = '',
+    String scenario = '',
+    String firstMessage = '',
+    String exampleMessages = '',
+  }) {
+    final root = from == null
+        ? <String, Object?>{
+            'spec': 'chara_card_v3',
+            'spec_version': '3.0',
+            'data': <String, Object?>{},
+          }
+        : jsonDecode(from.raw) as Map<String, Object?>;
+    final data = _dataIn(root)
+      ..['name'] = name.trim()
+      ..['description'] = description
+      ..['personality'] = personality
+      ..['scenario'] = scenario
+      ..['first_mes'] = firstMessage
+      ..['mes_example'] = exampleMessages;
+    if (from != null && from.ageStatus.locked) {
+      final extensions = data['extensions'];
+      data['extensions'] = {
+        if (extensions is Map<String, Object?>) ...extensions,
+        _ourField: {_lockField: from.ageStatus.name},
+      };
+    }
+    return CharacterCard._(jsonEncode(root), art ?? from?.art);
+  }
+
+  static const _ourField = 'roleplay_engine';
+  static const _lockField = 'locked_as';
+
   /// The card's own JSON, unchanged.
   final String raw;
 
@@ -56,7 +97,29 @@ class CharacterCard {
   String get firstMessage => _text('first_mes');
   String get exampleMessages => _text('mes_example');
 
-  late final AgeStatus ageStatus = ageStatusOf(_allText);
+  /// Every opening the card offers, the main one first.
+  List<String> get greetings => [
+    if (firstMessage.isNotEmpty) firstMessage,
+    if (_data['alternate_greetings'] case final List<Object?> others)
+      for (final other in others)
+        if (other is String && other.trim().isNotEmpty) other.trim(),
+  ];
+
+  late final List<LoreEntry> lorebook = [
+    if (_data['character_book'] case {'entries': final List<Object?> entries})
+      for (final entry in entries) ?LoreEntry.fromJson(entry),
+  ];
+
+  /// The stricter of what the card says now and what it was locked as.
+  late final AgeStatus ageStatus = () {
+    final now = ageStatusOf(_allText);
+    final before = switch (_data['extensions']) {
+      {_ourField: {_lockField: final String name}} =>
+        AgeStatus.values.asNameMap()[name] ?? AgeStatus.unclear,
+      _ => AgeStatus.adult,
+    };
+    return now.index > before.index ? now : before;
+  }();
 
   /// Every word on the card, so nothing about age hides in a side field.
   String get _allText {
@@ -92,12 +155,16 @@ class CharacterCard {
     return json.startsWith('\uFEFF') ? json.substring(1) : json;
   }
 
+  static Map<String, Object?> _dataIn(Map<String, Object?> root) {
+    final data = root['data'];
+    return data is Map<String, Object?> ? data : root;
+  }
+
   static Map<String, Object?> _dataOf(String raw) {
     try {
       final root = jsonDecode(raw);
       if (root is Map<String, Object?>) {
-        final data = root['data'];
-        return data is Map<String, Object?> ? data : root;
+        return _dataIn(root);
       }
     } on FormatException {
       // Falls through to the same message.

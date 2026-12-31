@@ -28,6 +28,21 @@ class ModelConnection {
   String toString() => 'ModelConnection($address, $model)';
 }
 
+/// How replies are written. Anything null is left to the server.
+class ReplySettings {
+  const ReplySettings({
+    this.temperature,
+    this.maxTokens,
+    this.contextTokens = 12000,
+  });
+
+  final double? temperature;
+  final int? maxTokens;
+
+  /// Roughly how much of the story the model is sent.
+  final int contextTokens;
+}
+
 typedef PromptMessage = ({String role, String content});
 
 /// Talks to any server that speaks the OpenAI chat format.
@@ -104,7 +119,11 @@ class ModelClient {
   /// Streams a reply. Each event is the whole visible reply so far.
   ///
   /// Cancelling hangs up at once, even while the model is still silent.
-  Stream<String> reply(ModelConnection connection, List<PromptMessage> prompt) {
+  Stream<String> reply(
+    ModelConnection connection,
+    List<PromptMessage> prompt, {
+    ReplySettings settings = const ReplySettings(),
+  }) {
     final client = _newClient();
     late final StreamController<String> out;
     StreamSubscription<String>? reading;
@@ -113,6 +132,7 @@ class ModelClient {
         client,
         connection,
         prompt,
+        settings,
       ).listen(out.add, onError: out.addError, onDone: out.close),
       onCancel: () {
         // Hanging up makes the reader fail, and nobody needs to hear that.
@@ -127,6 +147,7 @@ class ModelClient {
     http.Client client,
     ModelConnection connection,
     List<PromptMessage> prompt,
+    ReplySettings settings,
   ) async* {
     try {
       _protectKey(connection.address, connection.key);
@@ -138,6 +159,8 @@ class ModelClient {
             ..body = jsonEncode({
               'model': connection.model,
               'stream': true,
+              'temperature': ?settings.temperature,
+              'max_tokens': ?settings.maxTokens,
               'messages': [
                 for (final message in prompt)
                   {'role': message.role, 'content': message.content},

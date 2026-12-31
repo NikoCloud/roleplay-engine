@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'age_lock.dart';
 import 'card.dart';
+import 'lorebook.dart';
 import 'message_part.dart';
 import 'model_client.dart';
 import 'prompt.dart';
@@ -16,7 +17,8 @@ class ChatSession {
     required this.chatId,
     required this.card,
     required this.connection,
-    required this.userName,
+    required this.persona,
+    this.settings = _noSettings,
     ModelClient? client,
   }) : _client = client ?? ModelClient() {
     messages = store.messages(chatId);
@@ -26,8 +28,11 @@ class ChatSession {
   final int chatId;
   final CharacterCard card;
   final ModelConnection? Function() connection;
-  final String Function() userName;
+  final Persona Function() persona;
+  final ReplySettings Function() settings;
   final ModelClient _client;
+
+  static ReplySettings _noSettings() => const ReplySettings();
 
   void Function()? onChange;
 
@@ -36,8 +41,14 @@ class ChatSession {
   /// The reply being written, or null when nothing is.
   String? draft;
 
-  /// The reply that is being written again, if any.
-  int? rerolling;
+  /// The reply that [draft] will change, when it isn't a new one.
+  int? rewriting;
+
+  /// What [draft] carries on from, when continuing a reply.
+  String? _base;
+
+  /// The lore the last reply was given.
+  List<LoreEntry> usedLore = const [];
 
   /// What went wrong last, in plain words.
   String? problem;
@@ -47,6 +58,11 @@ class ChatSession {
 
   bool get busy => draft != null;
   bool get canUndo => !busy && store.canUndo(chatId);
+
+  /// Whether romance and sexual content are off, for either side's age.
+  bool get locked => card.ageStatus.locked || _personaAge == AgeStatus.minor;
+
+  AgeStatus get _personaAge => ageStatusOf(persona().about);
 
   /// Whether the character still owes an answer to something they noticed.
   bool get awaitingReply =>
@@ -77,8 +93,43 @@ class ChatSession {
   void reroll() {
     if (busy || messages.isEmpty || messages.last.fromUser) return;
     _turn = store.nextTurn(chatId);
-    rerolling = messages.last.id;
+    rewriting = messages.last.id;
     _write();
+  }
+
+  /// Adds to the last reply, as part of the same message.
+  void continueReply() {
+    if (busy || messages.isEmpty || messages.last.fromUser) return;
+    _turn = store.nextTurn(chatId);
+    rewriting = messages.last.id;
+    _base = messages.last.reply;
+    _write();
+  }
+
+  /// Writes a message the user could send. Nothing is saved or sent.
+  Stream<String> suggest() {
+    final model = connection();
+    if (model == null) {
+      return Stream.error(
+        const ModelException('Connect a model first, in Settings.'),
+      );
+    }
+    final you = persona().nameOr;
+    return _client
+        .reply(
+          model,
+          _asking(
+            _prompt(messages),
+            "[Scene: pause here. Write $you's next message instead, in $you's "
+            'own voice. Keep it short, put actions between asterisks, and '
+            'write nothing for ${card.name}.]',
+          ),
+          settings: settings(),
+        )
+        .map((text) {
+          if (locked && breaksAgeLock(text)) throw ModelException(_lockNotice);
+          return text;
+        });
   }
 
   void stop() {
@@ -100,7 +151,7 @@ class ChatSession {
 
   bool editReply(Message message, String text) {
     if (busy || text.trim().isEmpty) return false;
-    if (card.ageStatus.locked && breaksAgeLock(text)) {
+    if (locked && breaksAgeLock(text)) {
       _say(_lockNotice);
       return false;
     }
@@ -144,14 +195,16 @@ class ChatSession {
       );
       return false;
     }
-    if (card.ageStatus.locked && breaksAgeLock(text)) {
+    if (locked && breaksAgeLock(text)) {
       _say(_lockNotice);
       return false;
     }
     return true;
   }
 
-  String get _lockNotice => card.ageStatus == AgeStatus.minor
+  String get _lockNotice => !card.ageStatus.locked
+      ? 'Your persona is under 18, so nothing romantic or sexual can happen.'
+      : card.ageStatus == AgeStatus.minor
       ? 'This card has someone who is, or may be, under 18, so nothing '
             'romantic or sexual can happen.'
       : "${card.name}'s card doesn't clearly say they're an adult, so nothing "
@@ -160,29 +213,34 @@ class ChatSession {
   void _write() {
     final model = connection();
     if (model == null) {
-      rerolling = null;
+      rewriting = _base = null;
       _say('Connect a model first, in Settings.');
       return;
     }
-    draft = '';
+    draft = _base ?? '';
     problem = null;
-    final history = rerolling == null
-        ? messages
-        : messages.sublist(0, messages.length - 1);
-    final prompt = buildPrompt(
-      card: card,
-      messages: history,
-      userName: userName(),
+    final base = _base;
+    var prompt = _prompt(
+      rewriting == null || base != null
+          ? messages
+          : messages.sublist(0, messages.length - 1),
     );
+    if (base != null) {
+      prompt = _asking(
+        prompt,
+        '[Scene: ${card.name} carries on from exactly where that stopped. '
+        'Write only what comes next.]',
+      );
+    }
     _stream = _client
-        .reply(model, prompt)
+        .reply(model, prompt, settings: settings())
         .listen(
           (text) {
-            if (card.ageStatus.locked && breaksAgeLock(text)) {
+            if (locked && breaksAgeLock(text)) {
               _finish(save: false, because: _lockNotice);
               return;
             }
-            draft = text;
+            draft = base == null ? text : _joined(base, text);
             onChange?.call();
           },
           onError: (Object error) => _finish(
@@ -204,24 +262,61 @@ class ChatSession {
     _stream = null;
     draft = null;
     problem = because;
-    if (save && text.isNotEmpty) {
-      if (rerolling == null) {
+    if (save && text.isNotEmpty && text != _base) {
+      if (rewriting == null) {
         store.addMessage(chatId, _turn, Message.character([text]));
       } else {
         final old = messages.last;
         store.changeMessage(
           chatId,
           _turn,
-          Message.character(
-            [...old.versions, text],
-            active: old.versions.length,
-            id: old.id,
-          ),
+          _base == null
+              ? Message.character(
+                  [...old.versions, text],
+                  active: old.versions.length,
+                  id: old.id,
+                )
+              : Message.character(
+                  [...old.versions]..[old.active] = text,
+                  active: old.active,
+                  id: old.id,
+                ),
         );
       }
     }
-    rerolling = null;
+    rewriting = _base = null;
     _reload();
+  }
+
+  List<PromptMessage> _prompt(List<Message> history) {
+    usedLore = loreFor(card.lorebook, recentText(history));
+    return buildPrompt(
+      card: card,
+      messages: history,
+      persona: persona(),
+      note: store.chatNote(chatId),
+      lore: usedLore,
+      locked: locked,
+      contextTokens: settings().contextTokens,
+    );
+  }
+
+  /// Adds a last request, keeping the sides alternating.
+  static List<PromptMessage> _asking(List<PromptMessage> prompt, String ask) {
+    final last = prompt.last;
+    return last.role == 'user'
+        ? [
+            ...prompt.take(prompt.length - 1),
+            (role: 'user', content: '${last.content}\n\n$ask'),
+          ]
+        : [...prompt, (role: 'user', content: ask)];
+  }
+
+  static String _joined(String base, String more) {
+    if (more.isEmpty) return base;
+    final close =
+        RegExp(r'^[\s,.;:!?…]').hasMatch(more) || RegExp(r'\s$').hasMatch(base);
+    return close ? '$base$more' : '$base $more';
   }
 
   void _change(Message message) {

@@ -7,7 +7,14 @@ import 'card.dart';
 import 'message_part.dart';
 
 typedef CharacterInfo = ({int id, String name});
-typedef ChatInfo = ({int id, int characterId, String name, String preview});
+typedef ChatInfo = ({
+  int id,
+  int characterId,
+  String name,
+  String title,
+  bool pinned,
+  String preview,
+});
 
 /// One message. A character's message keeps every version that was written.
 class Message {
@@ -59,19 +66,20 @@ class StoryStore {
   StoryStore._(this._db) {
     _db.execute('PRAGMA foreign_keys = ON');
     final version = _db.userVersion;
-    if (version > _version) {
+    if (version > _upgrades.length) {
       throw StateError('This story file was made by a newer version.');
     }
-    if (version < 1) {
+    for (var next = version; next < _upgrades.length; next++) {
       _together(() {
-        _db.execute(_firstVersion);
-        _db.userVersion = 1;
+        _db.execute(_upgrades[next]);
+        _db.userVersion = next + 1;
       });
     }
   }
 
-  static const _version = 1;
-  static const _firstVersion = '''
+  /// Each one takes the file up a version. Never change one that shipped.
+  static const _upgrades = [
+    '''
     CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE characters(
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -92,7 +100,13 @@ class StoryStore {
       turn INTEGER NOT NULL, message_id INTEGER NOT NULL,
       before TEXT, after TEXT);
     CREATE INDEX changes_turn ON changes(chat_id, turn);
-  ''';
+    ''',
+    '''
+    ALTER TABLE chats ADD COLUMN title TEXT NOT NULL DEFAULT '';
+    ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE chats ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    ''',
+  ];
 
   final Database _db;
 
@@ -151,12 +165,18 @@ class StoryStore {
     );
   }
 
+  void changeCharacter(int id, CharacterCard card) => _db.execute(
+    'UPDATE characters SET name = ?, card = ?, art = ? WHERE id = ?',
+    [card.name, card.raw, card.art, id],
+  );
+
   void deleteCharacter(int id) =>
       _db.execute('DELETE FROM characters WHERE id = ?', [id]);
 
   // Chats.
 
-  int startChat(int characterId, {String greeting = ''}) {
+  /// Starts with the first of [greetings], and the rest as other versions.
+  int startChat(int characterId, {List<String> greetings = const []}) {
     late int id;
     _together(() {
       _db.execute('INSERT INTO chats(character_id, used) VALUES(?, ?)', [
@@ -165,10 +185,10 @@ class StoryStore {
       ]);
       id = _db.lastInsertRowId;
       // Not logged as a change, so undo can't remove the opening.
-      if (greeting.isNotEmpty) {
+      if (greetings.isNotEmpty) {
         _db.execute('INSERT INTO messages(chat_id, body) VALUES(?, ?)', [
           id,
-          Message.character([greeting])._body,
+          Message.character(greetings)._body,
         ]);
       }
     });
@@ -184,21 +204,60 @@ class StoryStore {
 
   List<ChatInfo> chats() => [
     for (final row in _db.select('''
-      SELECT chats.id, character_id, name,
+      SELECT chats.id, character_id, name, title, pinned,
         (SELECT body FROM messages WHERE chat_id = chats.id
           ORDER BY id DESC LIMIT 1) AS last
       FROM chats JOIN characters ON characters.id = character_id
-      ORDER BY used DESC'''))
+      ORDER BY pinned DESC, used DESC'''))
       (
         id: row['id'] as int,
         characterId: row['character_id'] as int,
         name: row['name'] as String,
+        title: row['title'] as String,
+        pinned: row['pinned'] == 1,
         preview: switch (row['last']) {
           final String body => Message._load(0, body).plainText,
           _ => '',
         },
       ),
   ];
+
+  /// Copies a chat, or only the part up to the message [upTo].
+  int copyChat(int id, {int? upTo}) {
+    late int copy;
+    _together(() {
+      _db.execute(
+        'INSERT INTO chats(character_id, used, title, note) '
+        'SELECT character_id, ?, title, note FROM chats WHERE id = ?',
+        [_nextUse(), id],
+      );
+      copy = _db.lastInsertRowId;
+      _db.execute(
+        'INSERT INTO messages(chat_id, body) SELECT ?, body FROM messages '
+        'WHERE chat_id = ? AND (? IS NULL OR id <= ?) ORDER BY id',
+        [copy, id, upTo, upTo],
+      );
+    });
+    return copy;
+  }
+
+  void renameChat(int id, String title) => _db.execute(
+    'UPDATE chats SET title = ? WHERE id = ?',
+    [title.trim(), id],
+  );
+
+  void pinChat(int id, {required bool pinned}) => _db.execute(
+    'UPDATE chats SET pinned = ? WHERE id = ?',
+    [pinned ? 1 : 0, id],
+  );
+
+  /// Something the model is always told in this chat.
+  String chatNote(int id) =>
+      _db.select('SELECT note FROM chats WHERE id = ?', [id]).single['note']
+          as String;
+
+  void setChatNote(int id, String note) =>
+      _db.execute('UPDATE chats SET note = ? WHERE id = ?', [note, id]);
 
   void deleteChat(int id) =>
       _db.execute('DELETE FROM chats WHERE id = ?', [id]);
