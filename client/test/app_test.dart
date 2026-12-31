@@ -179,6 +179,7 @@ void main() {
             : Message.character(['line $i']),
       );
     }
+    app.model.setChatSetting(chat, 'format', 'kept');
     await app.open(tester, phone);
     await tester.tap(find.text(starter.name));
     await tester.pumpAndSettle();
@@ -430,6 +431,73 @@ void main() {
     },
   );
 
+  testWidgets('an older chat offers to convert, or stays as it is', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.connect();
+    final id = app.model.addCharacter(starter);
+    int older(String name) {
+      final chat = app.model.startChat(id);
+      app.model.store
+        ..addMessage(
+          chat,
+          1,
+          Message.user(const [MessagePart(PartKind.speech, 'Hi')]),
+        )
+        ..addMessage(chat, 1, Message.character(['She nods. "Tea?"']));
+      app.model.renameChat(chat, name);
+      return chat;
+    }
+
+    final first = older('One');
+    final second = older('Two');
+    String last(int chat) => app.model.store.messages(chat).last.reply;
+    app.answer = (prompt) =>
+        prompt.contains('You sort') ? '{"1": "action", "2": "speech"}' : null;
+    await app.open(tester, phone);
+
+    await tester.tap(find.text('One'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Convert'));
+    await tester.pump();
+    expect(find.text('Converting, 0 of 1'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tester.pumpAndSettle();
+    expect(last(first), '*She nods.* "Tea?"');
+    expect(find.text('Convert'), findsNothing);
+    await tester.tap(find.byTooltip('Undo the last change'));
+    await tester.pumpAndSettle();
+    expect(last(first), 'She nods. "Tea?"');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Two'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Two'));
+    await tester.pumpAndSettle();
+    expect(find.text('Convert'), findsNothing);
+    expect(last(second), 'She nods. "Tea?"');
+
+    // It's still in the menu for later.
+    await tester.tap(find.byTooltip('Chat settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text("Convert to the app's format"),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Convert to the app's format"));
+    await tester.pumpAndSettle();
+    expect(last(second), '*She nods.* "Tea?"');
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a chat without a model asks for one first', (tester) async {
     final app = TestApp();
     app.model.startChat(
@@ -506,6 +574,12 @@ void main() {
     await tester.tap(find.byTooltip('Chat settings'));
     await tester.pumpAndSettle();
     expect(find.text('the beach'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Behind each reply'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Behind each reply'));
     await tester.pumpAndSettle();
     expect(find.textContaining('1 changed'), findsOneWidget);

@@ -13,7 +13,9 @@ import 'preset.dart';
 import 'prompt.dart';
 import 'question.dart';
 import 'story_store.dart';
+import 'text_kinds.dart';
 import 'text_rule.dart';
+import 'text_sorter.dart';
 import 'traits.dart';
 import 'turn_jobs.dart';
 
@@ -315,9 +317,100 @@ class ChatSession {
     _reload();
   }
 
+  List<Message>? _unsorted;
+
+  /// Replies that aren't written the way every chat is, which new replies may
+  /// copy. Web pages and the like can't be sorted, so they don't count.
+  List<Message> get unsorted => _unsorted ??= [
+    for (final message in messages)
+      if (!message.fromUser &&
+          !isInFormat(message.reply) &&
+          piecesOf(message.reply) != null)
+        message,
+  ];
+
+  /// How far [sortReplies] is, while it runs.
+  ({int done, int all})? sorting;
+  final _sorters = <Question>{};
+
+  /// Writes every one of [unsorted] the way chats are written, without
+  /// changing a word. It's all or nothing, and one undo brings it back.
+  Future<bool> sortReplies() async {
+    final model = connection();
+    final all = unsorted;
+    if (busy || sorting != null || all.isEmpty) return false;
+    if (model == null) {
+      _say('Connect a model first, in Settings.');
+      return false;
+    }
+    _stopJobs();
+    problem = null;
+    sorting = (done: 0, all: all.length);
+    onChange?.call();
+    final sorted = <int, Message>{};
+    String? because;
+    final waiting = all.iterator;
+    Future<void> work() async {
+      while (because == null && sorting != null && waiting.moveNext()) {
+        final message = waiting.current;
+        try {
+          final text = await sortText(
+            message.reply,
+            character: card.name,
+            starts: message.id == messages.first.id,
+            ask: (prompt) {
+              if (sorting == null) throw const ModelException('Stopped.');
+              final question = Question(_client, model, prompt);
+              _sorters.add(question);
+              return question;
+            },
+          );
+          sorted[message.id] = Message.character(
+            [...message.versions]..[message.active] = text,
+            active: message.active,
+            id: message.id,
+          );
+          if (sorting == null) return;
+          sorting = (done: sorted.length, all: all.length);
+          onChange?.call();
+        } on ModelException catch (error) {
+          because ??= error.message;
+        }
+      }
+    }
+
+    // A few at once, which most servers can do.
+    await Future.wait([work(), work(), work()]);
+    _sorters.clear();
+    if (sorting == null) return false;
+    sorting = null;
+    if (because != null) {
+      _say(because);
+      return false;
+    }
+    store.sortMessages(chatId, store.nextTurn(chatId), [...sorted.values]);
+    jobs = store.jobs(chatId);
+    _reload();
+    unawaited(_runJobs());
+    return true;
+  }
+
+  /// Leaves everything as it was.
+  void stopSorting() {
+    if (sorting == null) return;
+    sorting = null;
+    for (final question in _sorters) {
+      question.cancel();
+    }
+    onChange?.call();
+    unawaited(_runJobs());
+  }
+
   /// Takes over an opening that was sorted while nothing else was said.
   void refreshOpening() {
-    if (!busy && messages.length == 1) messages = store.messages(chatId);
+    if (busy || messages.length != 1) return;
+    _unsorted = null;
+    messages = store.messages(chatId);
   }
 
   void dismissProblem() => _say(null);
@@ -326,6 +419,7 @@ class ChatSession {
   void close() {
     onChange = null;
     _closed = true;
+    stopSorting();
     _translation?.cancel();
     stop();
     _stopJobs();
@@ -838,6 +932,7 @@ class ChatSession {
   }
 
   void _reload() {
+    _unsorted = null;
     messages = store.messages(chatId);
     onChange?.call();
   }

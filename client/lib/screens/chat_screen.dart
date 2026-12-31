@@ -106,6 +106,10 @@ class _ChatState extends State<_Chat> {
     );
     if (chat.messages.isNotEmpty) _lastOld = chat.messages.last.id;
     chat.onChange = _changed;
+    _offers =
+        _app.store.chatSettings(widget.chatId)['format'] != 'kept' &&
+        chat.messages.length > 1 &&
+        chat.unsorted.isNotEmpty;
     _prepare();
   }
 
@@ -126,6 +130,56 @@ class _ChatState extends State<_Chat> {
       ? _app.openingToSort(widget.characterId, _chat.messages.single)
       : null;
 
+  /// Whether to ask what to do about replies in another format. Only when the
+  /// chat opens, so nothing pops up in the middle of a story.
+  bool _offers = false;
+
+  Widget _offer() => _bar(
+    const Text(
+      "Some of this chat isn't in the app's format, and new replies may copy "
+      'that. Converting changes the colors, never the words.',
+    ),
+    [
+      TextButton(
+        onPressed: () {
+          setState(() => _offers = false);
+          _app.setChatSetting(widget.chatId, 'format', 'kept');
+        },
+        child: const Text('Keep'),
+      ),
+      FilledButton(
+        onPressed: _working ? null : _chat.sortReplies,
+        child: const Text('Convert'),
+      ),
+    ],
+  );
+
+  Widget _bar(Widget text, List<Widget> buttons) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    child: _Lifted(
+      shape: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: const Color(0xF0000000),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            text,
+            const SizedBox(height: 8),
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: buttons,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   /// What was asked for already, so a failure isn't repeated forever.
   int? _asked;
 
@@ -144,54 +198,74 @@ class _ChatState extends State<_Chat> {
   }
 
   Widget _waiting() {
+    if (_chat.sorting case final sorting?) {
+      return _panel(
+        progress: sorting.done / sorting.all,
+        text: 'Converting, ${sorting.done} of ${sorting.all}',
+        button: ('Cancel', _chat.stopSorting),
+      );
+    }
     final problem = _app.readingProblem(widget.characterId);
     final offline = _app.connectionFor(widget.chatId) == null;
     final failed = problem != null && !_app.isReading(widget.characterId);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: _Lifted(
-          shape: BorderRadius.circular(22),
-          child: Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: const Color(0xEB0E1218),
-              borderRadius: BorderRadius.circular(22),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!offline && !failed) ...[
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                ],
-                Text(
-                  offline
-                      ? 'Connect a model to start. It gets the story ready.'
-                      : failed
-                      ? problem
-                      : 'Getting the story ready…',
-                  textAlign: TextAlign.center,
+    return _panel(
+      progress: offline || failed ? 1 : null,
+      text: offline
+          ? 'Connect a model to start. It gets the story ready.'
+          : failed
+          ? problem
+          : 'Getting the story ready…',
+      button: offline
+          ? ('Connect a model', () => openConnect(context))
+          : failed
+          ? (
+              'Try again',
+              () {
+                _asked = null;
+                _prepare();
+              },
+            )
+          : null,
+    );
+  }
+
+  /// Stands in for the whole chat. Without [progress] it just turns, and at 1
+  /// there's nothing to wait for.
+  Widget _panel({
+    required double? progress,
+    required String text,
+    (String, VoidCallback)? button,
+  }) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: _Lifted(
+        shape: BorderRadius.circular(22),
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: const Color(0xEB0E1218),
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (progress != 1) ...[
+                CircularProgressIndicator(
+                  value: progress == 0 ? null : progress,
                 ),
-                if (offline || failed) ...[
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    onPressed: offline
-                        ? () => openConnect(context)
-                        : () {
-                            _asked = null;
-                            _prepare();
-                          },
-                    child: Text(offline ? 'Connect a model' : 'Try again'),
-                  ),
-                ],
+                const SizedBox(height: 16),
               ],
-            ),
+              Text(text, textAlign: TextAlign.center),
+              if (button case (final name, final onPressed)?) ...[
+                const SizedBox(height: 16),
+                FilledButton(onPressed: onPressed, child: Text(name)),
+              ],
+            ],
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 
   /// Replies whose other side is shown: the translation, or the original in a
   /// chat that translates everything.
@@ -587,7 +661,7 @@ class _ChatState extends State<_Chat> {
     for (final message in _chat.messages) {
       (message.id <= _lastOld ? old : recent).add(message);
     }
-    final waits = _waitsFor != null;
+    final waits = _waitsFor != null || _chat.sorting != null;
     final look = _app.look;
     final side = look.showArt && _isWide(context)
         ? MediaQuery.sizeOf(context).width * 0.38
@@ -726,6 +800,7 @@ class _ChatState extends State<_Chat> {
                             ),
                             if (_chat.problem != null || _chat.awaitingReply)
                               _notice(),
+                            if (_offers && _chat.unsorted.isNotEmpty) _offer(),
                             _composer(),
                           ],
                         ),
@@ -1368,6 +1443,19 @@ class _ChatPanel extends StatelessWidget {
                 all: ('All themes', () => openThemes(context)),
               ),
             ),
+            if (chat.messages.length > 1 && chat.unsorted.isNotEmpty)
+              ListTile(
+                contentPadding: sides,
+                leading: const Icon(Icons.format_color_text),
+                title: const Text("Convert to the app's format"),
+                subtitle: const Text('Changes the colors, never the words'),
+                onTap: chat.busy
+                    ? null
+                    : () {
+                        Scaffold.of(context).closeEndDrawer();
+                        chat.sortReplies();
+                      },
+              ),
             SwitchListTile(
               contentPadding: sides,
               secondary: const Icon(Icons.translate),

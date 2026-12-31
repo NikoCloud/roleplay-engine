@@ -89,6 +89,7 @@ void main() {
       for (final kind in PartKind.values) {
         final sorted = fromPieces(pieces, [for (final _ in pieces) kind]);
         expect(wordsOf(sorted), wordsOf(text));
+        expect(isInFormat(sorted), isTrue, reason: sorted);
       }
     }
   });
@@ -171,6 +172,97 @@ void main() {
         const SortedOpening('*Something else.*'),
       );
       expect(wrong.greetingsOf(before).first, 'She waves.');
+    });
+  });
+
+  group('an older chat', () {
+    const raw = 'He waits by the door. "Well?" He taps his foot.';
+    const good = '*He waits by the door.* "Well?" *He taps his foot.*';
+    late FakeServer server;
+    late StoryStore store;
+    late ChatSession chat;
+    setUp(() async {
+      server = await FakeServer.start();
+      store = StoryStore.inMemory();
+      final mara = card(['She waves. "Hi."']);
+      final id = store.startChat(
+        store.addCharacter(mara),
+        greetings: mara.greetings,
+      );
+      for (final reply in [raw, good]) {
+        store
+          ..addMessage(
+            id,
+            store.nextTurn(id),
+            Message.user(const [MessagePart(PartKind.speech, 'Hm')]),
+          )
+          ..addMessage(id, store.nextTurn(id), Message.character([reply]));
+      }
+      final all = store.messages(id);
+      final print = printOf(all, 2);
+      store
+        ..addMoment(id, 'He was late.', messageId: all[2].id, print: print)
+        ..addJob(
+          id,
+          JobRecord(
+            messageId: all[2].id,
+            print: print,
+            name: 'facts',
+            status: JobStatus.done,
+            took: Duration.zero,
+            changes: const {'mood': 'annoyed'},
+          ),
+        );
+      final model = ModelConnection(address: server.address, model: 'tiny');
+      chat = ChatSession(
+        store: store,
+        chatId: id,
+        card: mara,
+        connection: () => model,
+        persona: () => const Persona(),
+      );
+    });
+    tearDown(() async {
+      chat.close();
+      store.close();
+      await server.close();
+    });
+    List<String> replies() => [
+      for (final message in chat.messages)
+        if (!message.fromUser) message.reply,
+    ];
+
+    test('is converted with everything learned from it, and back', () async {
+      server.answer = (prompt) => prompt.contains('3. ')
+          ? '{"1":"action","2":"speech","3":"action"}'
+          : '{"1":"action","2":"speech"}';
+      expect(chat.unsorted, hasLength(2));
+      final knew = chat.now;
+      expect(knew, isNotEmpty);
+      expect(await chat.sortReplies(), isTrue);
+      expect(replies(), ['*She waves.* "Hi."', good, good]);
+      expect(chat.unsorted, isEmpty);
+      expect(chat.moments.single.text, 'He was late.');
+      expect(chat.now, knew);
+
+      chat.undo();
+      expect(replies(), ['She waves. "Hi."', raw, good]);
+      expect(chat.moments.single.text, 'He was late.');
+      expect(chat.now, knew);
+    });
+
+    test('stays as it was when it fails or is canceled', () async {
+      final before = replies();
+      final canceled = chat.sortReplies();
+      expect(chat.sorting, (done: 0, all: 2));
+      chat.stopSorting();
+      expect(await canceled, isFalse);
+      expect(chat.problem, isNull);
+      await server.close();
+      expect(await chat.sortReplies(), isFalse);
+      expect(chat.problem, isNotNull);
+      expect(replies(), before);
+      expect(chat.sorting, isNull);
     });
   });
 

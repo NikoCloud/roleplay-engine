@@ -21,6 +21,7 @@ export 'src/save_file.dart';
 export 'src/server_finder.dart';
 export 'src/story_store.dart';
 export 'src/text_kinds.dart';
+export 'src/text_sorter.dart';
 export 'src/text_rule.dart';
 export 'src/traits.dart';
 export 'src/turn_jobs.dart';

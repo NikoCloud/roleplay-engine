@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'attachment.dart';
 import 'card.dart';
+import 'chat_session.dart';
 import 'facts.dart';
 import 'lorebook.dart';
 import 'macros.dart';
@@ -1281,13 +1282,48 @@ class StoryStore {
   }
 
   /// Saves [message] over the one with the same id.
-  void changeMessage(int chatId, int turn, Message message) => _together(() {
+  void changeMessage(int chatId, int turn, Message message) =>
+      _together(() => _change(chatId, turn, message));
+
+  void _change(int chatId, int turn, Message message) {
     _log(chatId, turn, message.id, _bodyOf(message.id), message._body);
     _db.execute('UPDATE messages SET body = ? WHERE id = ?', [
       message._body,
       message.id,
     ]);
-  });
+  }
+
+  /// Saves [sorted] messages, which have the same words as before. So whatever
+  /// was learned from the old ones still counts, before and after an undo.
+  void sortMessages(int chatId, int turn, List<Message> sorted) =>
+      _together(() {
+        final before = messages(chatId);
+        for (final message in sorted) {
+          _change(chatId, turn, message);
+        }
+        final after = messages(chatId);
+        for (var at = 0; at < before.length; at++) {
+          final old = printOf(before, at), now = printOf(after, at);
+          if (old == now) continue;
+          final where = [now, chatId, before[at].id, old];
+          // A translation still has the old marks.
+          _db
+            ..execute(
+              'INSERT INTO jobs(chat_id, message_id, print, name, status, ms, '
+              'sent, got, changes, thinking) SELECT chat_id, message_id, ?, '
+              'name, status, ms, sent, got, changes, thinking FROM jobs '
+              'WHERE chat_id = ? AND message_id = ? AND print = ? '
+              "AND name NOT LIKE '${ChatSession.translationJob}%' ORDER BY id",
+              where,
+            )
+            ..execute(
+              'INSERT INTO moments(chat_id, message_id, print, text, origin) '
+              'SELECT chat_id, message_id, ?, text, origin FROM moments '
+              'WHERE chat_id = ? AND message_id = ? AND print = ? ORDER BY id',
+              where,
+            );
+        }
+      });
 
   void deleteMessage(int chatId, int turn, int id) => _together(() {
     _log(chatId, turn, id, _bodyOf(id), null);

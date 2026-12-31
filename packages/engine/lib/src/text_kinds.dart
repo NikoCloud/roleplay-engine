@@ -134,6 +134,17 @@ String _marked(PartKind kind, String text) {
   }
 }
 
+final _marks = RegExp(
+  r'\*[^*]*\*|\(\(.*?\)\)|\[\s*scene\s*:[^\]]*\]|["“][^"“”]*["”]',
+  caseSensitive: false,
+  dotAll: true,
+);
+
+/// Whether a character's text is written the way every chat is. A word or two
+/// without marks isn't worth anyone's time.
+bool isInFormat(String text) =>
+    wordsOf(text.replaceAll(_marks, ' ')).length * 10 <= wordsOf(text).length;
+
 final _notWords = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
 
 bool _hasWords(String text) => wordsOf(text).isNotEmpty;
