@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const _files = MethodChannel('roleplay_app/files');
@@ -33,4 +35,79 @@ Future<bool> saveFileAs(
       : '${place.path}.$ending';
   await File(path).writeAsBytes(bytes, flush: true);
   return true;
+}
+
+typedef PickedFile = ({String name, Uint8List bytes});
+
+/// Lets the user pick files. Says so when one can't be used, and returns the
+/// rest.
+Future<List<PickedFile>> pickFiles(
+  BuildContext context, {
+  required String label,
+  required List<String> endings,
+  required List<String> types,
+  bool several = false,
+  int limit = 40 * 1024 * 1024,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  void say(String text) =>
+      messenger.showSnackBar(SnackBar(content: Text(text)));
+  final group = [
+    XTypeGroup(label: label, extensions: endings, mimeTypes: types),
+  ];
+  final List<XFile> files;
+  try {
+    files = several
+        ? await openFiles(acceptedTypeGroups: group)
+        : [?await openFile(acceptedTypeGroups: group)];
+  } on Exception {
+    say("The file picker didn't open.");
+    return const [];
+  }
+  final picked = <PickedFile>[];
+  for (final file in files) {
+    try {
+      if (await file.length() > limit) {
+        say('${file.name} is too big.');
+      } else {
+        picked.add((name: file.name, bytes: await file.readAsBytes()));
+      }
+    } on Exception {
+      say("${file.name} couldn't be opened.");
+    }
+  }
+  return picked;
+}
+
+/// The JSON in a file, or null when it isn't any.
+Object? jsonOf(Uint8List bytes) {
+  try {
+    final text = utf8.decode(bytes);
+    return jsonDecode(text.startsWith('\uFEFF') ? text.substring(1) : text);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Saves [json] as a file others can open, and says what came of it.
+Future<void> shareJson(
+  BuildContext context,
+  String name,
+  Map<String, Object?> json,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final clean = name.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), ' ').trim();
+  try {
+    final saved = await saveFileAs(
+      '${clean.isEmpty ? 'File' : clean}.json',
+      utf8.encode(const JsonEncoder.withIndent(' ').convert(json)),
+      type: 'application/json',
+    );
+    if (!saved) return;
+    messenger.showSnackBar(const SnackBar(content: Text('Saved the file.')));
+  } on Exception {
+    messenger.showSnackBar(
+      const SnackBar(content: Text("The file couldn't be saved.")),
+    );
+  }
 }

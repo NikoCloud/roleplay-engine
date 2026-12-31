@@ -47,14 +47,22 @@ class CharacterCard {
   ///
   /// A character who was locked stays locked, whatever the new text says.
   factory CharacterCard.write({
-    required String name,
     CharacterCard? from,
     Uint8List? art,
-    String description = '',
-    String personality = '',
-    String scenario = '',
-    String firstMessage = '',
-    String exampleMessages = '',
+    String? name,
+    String? description,
+    String? personality,
+    String? scenario,
+    String? firstMessage,
+    String? exampleMessages,
+    List<String>? otherOpenings,
+    List<String>? tags,
+    String? systemPrompt,
+    String? lastInstructions,
+    String? creator,
+    String? creatorNotes,
+    String? version,
+    LoreBook? lore,
   }) {
     final root = from == null
         ? <String, Object?>{
@@ -63,13 +71,33 @@ class CharacterCard {
             'data': <String, Object?>{},
           }
         : jsonDecode(from.raw) as Map<String, Object?>;
-    final data = _dataIn(root)
-      ..['name'] = name.trim()
-      ..['description'] = description
-      ..['personality'] = personality
-      ..['scenario'] = scenario
-      ..['first_mes'] = firstMessage
-      ..['mes_example'] = exampleMessages;
+    final data = _dataIn(root);
+    // Whatever isn't given stays as it was.
+    for (final (field, value) in [
+      ('name', name?.trim()),
+      ('description', description),
+      ('personality', personality),
+      ('scenario', scenario),
+      ('first_mes', firstMessage),
+      ('mes_example', exampleMessages),
+      ('alternate_greetings', otherOpenings),
+      ('tags', tags),
+      ('system_prompt', systemPrompt),
+      ('post_history_instructions', lastInstructions),
+      ('creator', creator),
+      ('creator_notes', creatorNotes),
+      ('character_version', version),
+    ]) {
+      if (value != null) data[field] = value;
+    }
+    if (lore != null) {
+      final old = data['character_book'];
+      data['character_book'] = {
+        'extensions': <String, Object?>{},
+        if (old is Map<String, Object?>) ...old,
+        'entries': lore.entries,
+      };
+    }
     if (from != null && from.ageStatus.locked) {
       final extensions = data['extensions'];
       data['extensions'] = {
@@ -110,18 +138,33 @@ class CharacterCard {
   String get firstMessage => _text('first_mes');
   String get exampleMessages => _text('mes_example');
 
+  String get systemPrompt => _text('system_prompt');
+  String get lastInstructions => _text('post_history_instructions');
+  String get creator => _text('creator');
+  String get creatorNotes => _text('creator_notes');
+  String get version => _text('character_version');
+
+  List<String> get tags => _list('tags');
+  List<String> get otherOpenings => _list('alternate_greetings');
+
   /// Every opening the card offers, the main one first.
   List<String> get greetings => [
     if (firstMessage.isNotEmpty) firstMessage,
-    if (_data['alternate_greetings'] case final List<Object?> others)
-      for (final other in others)
-        if (other is String && other.trim().isNotEmpty) other.trim(),
+    ...otherOpenings,
   ];
 
-  late final List<LoreEntry> lorebook = [
-    if (_data['character_book'] case {'entries': final List<Object?> entries})
-      for (final entry in entries) ?LoreEntry.fromJson(entry),
-  ];
+  /// How the card's maker wants it written, for the model.
+  String get instructions => [systemPrompt, lastInstructions]
+      // Stands for another app's own instructions.
+      .map((text) => text.replaceAll('{{original}}', '').trim())
+      .where((text) => text.isNotEmpty)
+      .join('\n\n');
+
+  /// The card's own book, with the entries that are off or can't be used.
+  late final LoreBook book =
+      LoreBook.read(_data['character_book']) ?? const LoreBook();
+
+  late final List<LoreEntry> lorebook = book.usable;
 
   /// The stricter of what the card says now and what it was locked as.
   late final AgeStatus ageStatus = () {
@@ -162,6 +205,12 @@ class CharacterCard {
     final value = _data[key];
     return value is String ? value.trim() : '';
   }
+
+  List<String> _list(String key) => [
+    if (_data[key] case final List<Object?> list)
+      for (final text in list)
+        if (text is String && text.trim().isNotEmpty) text.trim(),
+  ];
 
   static String _decode(String json) {
     // Some editors put an invisible mark at the start of the file.

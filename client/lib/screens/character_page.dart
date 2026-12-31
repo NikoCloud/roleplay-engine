@@ -6,6 +6,7 @@ import '../look.dart';
 import '../widgets/common.dart';
 import 'character_editor.dart';
 import 'chat_screen.dart';
+import 'lorebooks_screen.dart';
 import 'personality_screen.dart';
 import 'saves_screen.dart';
 
@@ -142,7 +143,7 @@ class CharacterPage extends StatelessWidget {
     );
     final facts = [
       if (card.greetings.length > 1) '${card.greetings.length} openings',
-      if (card.lorebook.isNotEmpty) '${card.lorebook.length} lorebook entries',
+      if (card.creator.isNotEmpty) 'by ${card.creator}',
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -197,6 +198,17 @@ class CharacterPage extends StatelessWidget {
           subtitle: Text(_known(app, card)),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => openPersonality(context, id),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.menu_book_outlined),
+          title: const Text('Lorebooks'),
+          subtitle: Text(switch (card.lorebook.length + app.loreOf(id).length) {
+            0 => 'Facts to bring up when they matter',
+            final count => '$count entries in use',
+          }),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openLorebooks(context, character: id),
         ),
         const SizedBox(height: 20),
         Text(

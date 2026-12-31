@@ -256,6 +256,51 @@ class AppModel extends ChangeNotifier {
     super.dispose();
   }
 
+  // Lorebooks besides those on cards.
+
+  late List<LoreBookInfo> _lorebooks = store.lorebooks();
+  List<LoreBookInfo> get lorebooks => _lorebooks;
+
+  final _lore = <int, List<LoreEntry>>{};
+
+  /// The entries of every lorebook used with this character. It stays the same
+  /// list until a book changes.
+  List<LoreEntry> loreOf(int characterId) => _lore[characterId] ??= [
+    for (final info in _lorebooks)
+      if (info.everyone || info.characters.contains(characterId))
+        ...info.book.usable,
+  ];
+
+  void _loreChanged() {
+    _lore.clear();
+    _lorebooks = store.lorebooks();
+    notifyListeners();
+  }
+
+  /// Uses a new book with [character], or with everyone.
+  void addLorebook(LoreBook book, {int? character}) {
+    final id = store.addLorebook(book, everyone: character == null);
+    if (character != null) {
+      store.useLorebook(id, everyone: false, characters: {character});
+    }
+    _loreChanged();
+  }
+
+  void changeLorebook(int id, LoreBook book) {
+    store.changeLorebook(id, book);
+    _loreChanged();
+  }
+
+  void useLorebook(int id, {required bool everyone, required Set<int> who}) {
+    store.useLorebook(id, everyone: everyone, characters: who);
+    _loreChanged();
+  }
+
+  void deleteLorebook(int id) {
+    store.deleteLorebook(id);
+    _loreChanged();
+  }
+
   CharacterCard card(int id) => _cards[id] ??= store.character(id);
 
   // Personality: what a model or the user worked out from the card.
@@ -356,6 +401,10 @@ class AppModel extends ChangeNotifier {
 
   void changeCharacter(int id, CharacterCard card) {
     stopReading(id);
+    final before = this.card(id).greetings;
+    if (!listEquals(before, card.greetings)) {
+      _saveProfile(id, profile(id).withOpenings(before, card.greetings));
+    }
     store.changeCharacter(id, card);
     _cards.remove(id);
     _colors.remove(id);
@@ -371,7 +420,7 @@ class AppModel extends ChangeNotifier {
     store.deleteCharacter(id);
     _cards.remove(id);
     _colors.remove(id);
-    notifyListeners();
+    _loreChanged();
   }
 
   /// Starts a new scenario. The character remembers what happened in the save

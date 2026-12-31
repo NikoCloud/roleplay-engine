@@ -99,3 +99,100 @@ List<LoreEntry> loreFor(
   return up.where(kept.contains).toList()
     ..sort((a, b) => a.order.compareTo(b.order));
 }
+
+/// A book of entries, in the format character cards use for theirs.
+class LoreBook {
+  const LoreBook({this.name = '', this.entries = const []});
+
+  factory LoreBook.fromJson(Map<String, Object?> json) => LoreBook(
+    name: json['name'] as String? ?? '',
+    entries: [
+      if (json['entries'] case final List<Object?> list)
+        ...list.whereType<Map<String, Object?>>(),
+    ],
+  );
+
+  /// Reads a World Info file, a V3 lorebook or the book on a character card.
+  /// Null when [json] is something else.
+  static LoreBook? read(Object? json, {String name = ''}) {
+    if (json is! Map<String, Object?>) return null;
+    final data = json['data'];
+    if (data is Map<String, Object?>) {
+      return read(data['character_book'] ?? data, name: name);
+    }
+    if (json['character_book'] case final Map<String, Object?> book) {
+      return read(book, name: name);
+    }
+    final title = switch (json['name']) {
+      final String own when own.trim().isNotEmpty => own.trim(),
+      _ => name,
+    };
+    return switch (json['entries']) {
+      final List<Object?> _ => LoreBook(
+        name: title,
+        entries: LoreBook.fromJson({'entries': json['entries']}).entries,
+      ),
+      final Map<String, Object?> entries => LoreBook(
+        name: title,
+        entries: [
+          for (final entry in entries.values)
+            if (entry is Map<String, Object?>) _fromWorldInfo(entry),
+        ],
+      ),
+      _ => null,
+    };
+  }
+
+  final String name;
+
+  /// Kept as they came, so nothing this app doesn't know gets lost.
+  final List<Map<String, Object?>> entries;
+
+  Map<String, Object?> toJson() => {'name': name, 'entries': entries};
+
+  /// The ones that are on and can be used.
+  List<LoreEntry> get usable => [
+    for (final entry in entries) ?LoreEntry.fromJson(entry),
+  ];
+
+  static const _worldInfo = {
+    'keys': 'key',
+    'secondary_keys': 'keysecondary',
+    'content': 'content',
+    'comment': 'comment',
+    'constant': 'constant',
+    'insertion_order': 'order',
+    'case_sensitive': 'caseSensitive',
+  };
+
+  static Map<String, Object?> _fromWorldInfo(Map<String, Object?> entry) => {
+    for (final MapEntry(key: ours, value: theirs) in _worldInfo.entries)
+      ours: ?entry[theirs],
+    'enabled': entry['disable'] != true,
+    // 1 and 2 mean "only without these words", which isn't supported.
+    'selective':
+        entry['selective'] != false &&
+        !const [1, 2].contains(entry['selectiveLogic']),
+    'extensions': {'world_info': entry},
+  };
+
+  /// The same book as a World Info file, which other apps can open.
+  Map<String, Object?> toWorldInfo() => {
+    'name': name,
+    'entries': {
+      for (final (index, entry) in entries.indexed)
+        '$index': {
+          if (entry['extensions'] case {
+            'world_info': final Map<String, Object?> original,
+          })
+            ...original,
+          for (final MapEntry(key: ours, value: theirs) in _worldInfo.entries)
+            theirs: ?entry[ours],
+          'uid': index,
+          'comment': entry['comment'] ?? entry['name'] ?? '',
+          'disable': entry['enabled'] == false,
+          'selective': entry['selective'] == true,
+        },
+    },
+  };
+}

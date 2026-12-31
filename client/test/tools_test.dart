@@ -79,6 +79,71 @@ void main() {
     expect(app.prompts.first, contains('"model":"tiny"'));
   });
 
+  testWidgets('lore written here reaches the model', (tester) async {
+    final app = TestApp();
+    await app.connect();
+    final id = app.model.addCharacter(starter);
+    app.model.startChat(id);
+    await app.open(tester, phone);
+    await choose(tester, find.text('Characters'));
+    await choose(tester, find.text(starter.name).last);
+    await choose(tester, find.text('Lorebooks'));
+    expect(find.text("On ${starter.name}'s card"), findsOneWidget);
+
+    // One on the card, and one in a book of its own.
+    Future<void> write(String key, String content) async {
+      await choose(tester, find.text('New entry'));
+      await tester.enterText(find.byType(TextField).at(1), content);
+      await tester.enterText(find.byType(TextField).at(2), key);
+      await choose(tester, find.text('Save'));
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await choose(tester, find.text("On ${starter.name}'s card"));
+    await write('gull', 'The gulls here bite.');
+    await choose(tester, find.text('New lorebook'));
+    await tester.enterText(find.byType(TextField), 'The island');
+    await choose(tester, find.text('Save'));
+    await choose(tester, find.text('The island'));
+    await write('gull, crab', 'Crabs are holy.');
+    expect(find.text('1 entry, used with ${starter.name}'), findsOneWidget);
+    expect(app.model.card(id).tags, starter.tags);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await choose(tester, find.text('Carry on'));
+    await tester.enterText(find.byType(TextField), 'A gull!');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(app.prompts.first, contains('gulls here bite'));
+    expect(app.prompts.first, contains('Crabs are holy'));
+  });
+
+  testWidgets('openings and instructions can be edited', (tester) async {
+    final app = TestApp();
+    final id = app.model.addCharacter(starter);
+    await app.open(tester, phone);
+    await choose(tester, find.text('Characters'));
+    await choose(tester, find.text(starter.name).last);
+    await choose(tester, find.byTooltip('Edit'));
+    await choose(tester, find.text('Other openings'));
+    await choose(tester, find.text('Add an opening'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Opening 2'),
+      'Morning.',
+    );
+    await choose(tester, find.text('Instructions and details'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Instructions for the model'),
+      'Keep it short.',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(app.model.card(id).greetings.last, 'Morning.');
+    expect(app.model.card(id).systemPrompt, 'Keep it short.');
+    expect(app.model.card(id).tags, starter.tags);
+  });
+
   testWidgets('thinking shows only when asked for', (tester) async {
     final app = TestApp();
     await app.connect();

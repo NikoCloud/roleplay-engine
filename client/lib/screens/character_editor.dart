@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../app_model.dart';
 import '../widgets/common.dart';
+import '../widgets/items_page.dart';
 
 /// Makes a new character, or changes the one with [id].
 Future<void> openEditor(BuildContext context, {int? id}) => Navigator.push(
@@ -35,6 +36,13 @@ class _CharacterEditorState extends State<CharacterEditor> {
   final _scenario = TextEditingController();
   final _first = TextEditingController();
   final _examples = TextEditingController();
+  final _others = <TextEditingController>[];
+  final _tags = TextEditingController();
+  final _system = TextEditingController();
+  final _last = TextEditingController();
+  final _creator = TextEditingController();
+  final _creatorNotes = TextEditingController();
+  final _version = TextEditingController();
 
   @override
   void didChangeDependencies() {
@@ -49,6 +57,15 @@ class _CharacterEditorState extends State<CharacterEditor> {
       _scenario.text = card.scenario;
       _first.text = card.firstMessage;
       _examples.text = card.exampleMessages;
+      for (final opening in card.otherOpenings) {
+        _others.add(TextEditingController(text: opening));
+      }
+      _tags.text = card.tags.join(', ');
+      _system.text = card.systemPrompt;
+      _last.text = card.lastInstructions;
+      _creator.text = card.creator;
+      _creatorNotes.text = card.creatorNotes;
+      _version.text = card.version;
     }
   }
 
@@ -61,6 +78,13 @@ class _CharacterEditorState extends State<CharacterEditor> {
       _scenario,
       _first,
       _examples,
+      ..._others,
+      _tags,
+      _system,
+      _last,
+      _creator,
+      _creatorNotes,
+      _version,
     ]) {
       box.dispose();
     }
@@ -105,6 +129,19 @@ class _CharacterEditorState extends State<CharacterEditor> {
         scenario: _scenario.text.trim(),
         firstMessage: _first.text.trim(),
         exampleMessages: _examples.text.trim(),
+        otherOpenings: [
+          for (final opening in _others)
+            if (opening.text.trim().isNotEmpty) opening.text.trim(),
+        ],
+        tags: [
+          for (final tag in _tags.text.split(','))
+            if (tag.trim().isNotEmpty) tag.trim(),
+        ],
+        systemPrompt: _system.text.trim(),
+        lastInstructions: _last.text.trim(),
+        creator: _creator.text.trim(),
+        creatorNotes: _creatorNotes.text.trim(),
+        version: _version.text.trim(),
       );
     } on CardException catch (error) {
       setState(
@@ -131,23 +168,14 @@ class _CharacterEditorState extends State<CharacterEditor> {
     TextEditingController box, {
     String? help,
     int lines = 3,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: TextField(
-      controller: box,
-      minLines: lines,
-      maxLines: lines == 1 ? 1 : 12,
-      textCapitalization: TextCapitalization.sentences,
-      decoration: InputDecoration(
-        labelText: label,
-        alignLabelWithHint: true,
-        helperText: help,
-        helperMaxLines: 4,
-      ),
-      onChanged: (_) {
-        if (!_changed) setState(() => _changed = true);
-      },
-    ),
+  }) => EditBox(
+    label,
+    box,
+    help: help,
+    lines: lines,
+    onChanged: () {
+      if (!_changed) setState(() => _changed = true);
+    },
   );
 
   @override
@@ -244,6 +272,75 @@ class _CharacterEditorState extends State<CharacterEditor> {
                       help: 'Put actions between *asterisks*.',
                     ),
                     _box('Examples of how they talk', _examples),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      shape: const Border(),
+                      title: const Text('Other openings'),
+                      subtitle: Text(switch (_others.length) {
+                        0 => 'More ways for a story to start',
+                        final count => '$count',
+                      }),
+                      children: [
+                        const SizedBox(height: 8),
+                        for (final (index, opening) in _others.indexed)
+                          Row(
+                            key: ObjectKey(opening),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: _box('Opening ${index + 2}', opening),
+                              ),
+                              IconButton(
+                                tooltip: 'Remove opening ${index + 2}',
+                                icon: const Icon(Icons.close),
+                                onPressed: () => setState(() {
+                                  // Its text box is still on the screen.
+                                  final gone = _others.removeAt(index);
+                                  WidgetsBinding.instance.addPostFrameCallback(
+                                    (_) => gone.dispose(),
+                                  );
+                                  _changed = true;
+                                }),
+                              ),
+                            ],
+                          ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () => setState(
+                              () => _others.add(TextEditingController()),
+                            ),
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add an opening'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      shape: const Border(),
+                      title: const Text('Instructions and details'),
+                      subtitle: const Text('For the model, and about the card'),
+                      children: [
+                        const SizedBox(height: 8),
+                        _box(
+                          'Instructions for the model',
+                          _system,
+                          help:
+                              "Sent with every reply, next to the app's own. "
+                              "They can't change the app's limits.",
+                        ),
+                        _box('More instructions', _last),
+                        _box('Tags, with commas', _tags, lines: 1),
+                        _box(
+                          "The maker's notes",
+                          _creatorNotes,
+                          help: 'Only for people. The model never sees them.',
+                        ),
+                        _box('Made by', _creator, lines: 1),
+                        _box('Version', _version, lines: 1),
+                      ],
+                    ),
                   ],
                 ),
               ),

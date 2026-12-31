@@ -266,6 +266,15 @@ class Profile {
   Profile withStart(int opening, Facts facts) =>
       _copy(starts: {...starts, opening: facts});
 
+  /// The same after the card's openings changed from [before] to [after]. What
+  /// is known about an opening stays with its text.
+  Profile withOpenings(List<String> before, List<String> after) => _copy(
+    starts: {
+      for (final (index, opening) in after.indexed)
+        index: ?starts[before.indexOf(opening)],
+    },
+  );
+
   /// Only the user's own answers, to read the card again from the beginning.
   Profile get ownOnly => Profile(
     readings: {

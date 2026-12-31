@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'card.dart';
 import 'facts.dart';
+import 'lorebook.dart';
 import 'message_part.dart';
 import 'moments.dart';
 import 'save_file.dart';
@@ -23,6 +24,12 @@ typedef SaveInfo = ({
   /// Zero when only the memories came along, without the conversation.
   int messages,
   String preview,
+});
+typedef LoreBookInfo = ({
+  int id,
+  LoreBook book,
+  bool everyone,
+  Set<int> characters,
 });
 typedef ChatInfo = ({
   int id,
@@ -330,6 +337,66 @@ class StoryStore {
 
   void deleteCharacter(int id) =>
       _db.execute('DELETE FROM characters WHERE id = ?', [id]);
+
+  // Lorebooks that aren't part of a card.
+
+  List<LoreBookInfo> lorebooks() {
+    final users = <int, Set<int>>{};
+    for (final row in _db.select('SELECT * FROM lorebook_characters')) {
+      (users[row['lorebook_id'] as int] ??= {}).add(row['character_id'] as int);
+    }
+    return [
+      for (final row in _db.select(
+        'SELECT * FROM lorebooks ORDER BY name COLLATE NOCASE, id',
+      ))
+        (
+          id: row['id'] as int,
+          book: LoreBook.fromJson(
+            jsonDecode(row['body'] as String) as Map<String, Object?>,
+          ),
+          everyone: row['everyone'] == 1,
+          characters: users[row['id']] ?? const {},
+        ),
+    ];
+  }
+
+  int addLorebook(LoreBook book, {bool everyone = false}) {
+    _db.execute('INSERT INTO lorebooks(name, body, everyone) VALUES(?, ?, ?)', [
+      book.name,
+      jsonEncode(book.toJson()),
+      everyone ? 1 : 0,
+    ]);
+    return _db.lastInsertRowId;
+  }
+
+  void changeLorebook(int id, LoreBook book) => _db.execute(
+    'UPDATE lorebooks SET name = ?, body = ? WHERE id = ?',
+    [book.name, jsonEncode(book.toJson()), id],
+  );
+
+  /// Sets who the book is used with.
+  void useLorebook(
+    int id, {
+    required bool everyone,
+    Set<int> characters = const {},
+  }) => _together(() {
+    _db
+      ..execute('UPDATE lorebooks SET everyone = ? WHERE id = ?', [
+        everyone ? 1 : 0,
+        id,
+      ])
+      ..execute('DELETE FROM lorebook_characters WHERE lorebook_id = ?', [id]);
+    for (final character in characters) {
+      _db.execute(
+        'INSERT INTO lorebook_characters(lorebook_id, character_id) '
+        'VALUES(?, ?)',
+        [id, character],
+      );
+    }
+  });
+
+  void deleteLorebook(int id) =>
+      _db.execute('DELETE FROM lorebooks WHERE id = ?', [id]);
 
   // Chats.
 

@@ -55,6 +55,8 @@ List<PromptMessage> buildPrompt({
     ],
     if (_behavior(card, profile, locked) case final lines when lines.isNotEmpty)
       '# How ${card.name} acts\n${lines.join('\n')}',
+    if (card.instructions.isNotEmpty)
+      "# From the card's maker\n${card.instructions}",
     if (persona.about.trim().isNotEmpty) '# $you\n${persona.about.trim()}',
     // Everything from here on changes often. Servers can reuse what's above.
     if (lore.isNotEmpty)

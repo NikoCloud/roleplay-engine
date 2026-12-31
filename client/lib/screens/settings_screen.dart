@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../app_model.dart';
 import '../widgets/common.dart';
 import '../widgets/items_page.dart';
+import 'lorebooks_screen.dart';
 import 'models_screen.dart';
 import 'personas_screen.dart';
 
@@ -48,6 +49,17 @@ class SettingsScreen extends StatelessWidget {
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => openPersonas(context),
+            ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+              leading: const Icon(Icons.menu_book_outlined),
+              title: const Text('Lorebooks'),
+              subtitle: Text(switch (app.lorebooks.length) {
+                0 => 'Facts about your worlds',
+                final count => '$count',
+              }),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openLorebooks(context),
             ),
             const _Heading('Appearance'),
             Padding(

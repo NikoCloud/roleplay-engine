@@ -9,6 +9,7 @@ import '../look.dart';
 import '../widgets/common.dart';
 import '../widgets/kinds.dart';
 import 'connect_screen.dart';
+import 'lorebooks_screen.dart';
 import 'memory_screen.dart';
 import 'models_screen.dart';
 import 'personality_screen.dart';
@@ -70,7 +71,11 @@ class _ChatState extends State<_Chat> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     _app = AppScope.of(context);
-    if (_open != null) return;
+    if (_open case final chat?) {
+      // It may have been changed from here.
+      chat.card = _app.card(widget.characterId);
+      return;
+    }
     final chat = _open = ChatSession(
       store: _app.store,
       chatId: widget.chatId,
@@ -80,6 +85,7 @@ class _ChatState extends State<_Chat> {
       settings: () => _app.replies,
       profile: () => _app.profile(widget.characterId),
       keepsTrack: () => _app.keepsTrack,
+      lore: () => _app.loreOf(widget.characterId),
       client: _app.client,
     );
     if (chat.messages.isNotEmpty) _lastOld = chat.messages.last.id;
@@ -1034,16 +1040,18 @@ class _ChatPanel extends StatelessWidget {
               subtitle: Text(_remembers(app)),
               onTap: () => openMemory(context, chat.chatId, characterId),
             ),
-            if (chat.card.lorebook.isNotEmpty)
+            if (chat.card.lorebook.length + chat.lore().length case final all
+                when all > 0)
               ListTile(
                 contentPadding: sides,
                 leading: const Icon(Icons.menu_book_outlined),
                 title: const Text('Lore in the last reply'),
                 subtitle: Text(
                   chat.usedLore.isEmpty
-                      ? 'None of ${chat.card.lorebook.length}'
+                      ? 'None of $all'
                       : chat.usedLore.map((entry) => entry.name).join(', '),
                 ),
+                onTap: () => openLorebooks(context, character: characterId),
               ),
             ListTile(
               contentPadding: sides,

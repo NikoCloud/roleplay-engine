@@ -26,6 +26,7 @@ class ChatSession {
     this.settings = _noSettings,
     this.profile = _noProfile,
     this.keepsTrack = _no,
+    this.lore = _noLore,
     ModelClient? client,
   }) : _client = client ?? ModelClient() {
     messages = store.messages(chatId);
@@ -45,8 +46,12 @@ class ChatSession {
   /// Whether to work out what changed after each reply.
   final bool Function() keepsTrack;
 
+  /// The entries of every lorebook in use besides the card's own.
+  final List<LoreEntry> Function() lore;
+
   final ModelClient _client;
 
+  static List<LoreEntry> _noLore() => const [];
   static Profile _noProfile() => const Profile();
   static bool _no() => false;
 
@@ -110,7 +115,30 @@ class ChatSession {
   bool get canUndo => !busy && store.canUndo(chatId);
 
   /// Whether romance and sexual content are off, for either side's age.
-  bool get locked => card.ageStatus.locked || _personaAge == AgeStatus.minor;
+  bool get locked =>
+      card.ageStatus.locked || _personaAge == AgeStatus.minor || _loreLocks;
+
+  /// Whether a lorebook says the character is under 18.
+  bool get _loreLocks {
+    final entries = lore();
+    if (!identical(entries, _checkedLore)) {
+      _checkedLore = entries;
+      final name = card.name.toLowerCase();
+      _loreSaysMinor = entries.any(
+        (entry) =>
+            fillNames(
+              '${entry.name} ${entry.content}',
+              card.name,
+              '',
+            ).toLowerCase().contains(name) &&
+            ageStatusOf(entry.content) == AgeStatus.minor,
+      );
+    }
+    return _loreSaysMinor;
+  }
+
+  List<LoreEntry>? _checkedLore;
+  bool _loreSaysMinor = false;
 
   AgeStatus get _personaAge => ageStatusOf(persona().about);
 
@@ -256,7 +284,11 @@ class ChatSession {
     return true;
   }
 
-  String get _lockNotice => !card.ageStatus.locked
+  String get _lockNotice =>
+      !card.ageStatus.locked && _personaAge != AgeStatus.minor
+      ? 'A lorebook says ${card.name} is under 18, so nothing romantic or '
+            'sexual can happen.'
+      : !card.ageStatus.locked
       ? 'Your persona is under 18, so nothing romantic or sexual can happen.'
       : card.ageStatus == AgeStatus.minor
       ? 'This card has someone who is, or may be, under 18, so nothing '
@@ -559,7 +591,11 @@ class ChatSession {
 
   List<PromptMessage> _prompt(List<Message> history) {
     final recent = recentText(history);
-    usedLore = loreFor(card.lorebook, recent);
+    usedLore = loreFor([
+      ...card.lorebook,
+      for (final entry in lore())
+        if (!locked || !breaksAgeLock(entry.content)) entry,
+    ], recent);
     final sent = firstInSight(history, settings().contextTokens);
     final unsent = {for (final message in history.take(sent)) message.id};
     return buildPrompt(
