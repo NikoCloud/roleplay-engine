@@ -120,7 +120,7 @@ Setup also teaches the app, because the user is already in the chat and using th
 
 The card's art fills the background of the conversation, so it's always clear who you're talking to.
 
-- **Text stays readable on any art.** The app softly darkens behind the text and can take its colors from the picture.
+- **Text stays readable on any art.** The top and bottom of the picture always fade to dark, behind the name and the text box. The chat has a soft shadow that lifts it off the art. The user picks how dark the rest is.
 - **In a group scene**, the background could follow whoever is speaking. To try.
 - **Characters without art** get a simple color backdrop.
 - **A theme can turn it off.**

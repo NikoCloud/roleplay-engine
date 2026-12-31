@@ -301,43 +301,48 @@ class _ChatState extends State<_Chat> {
     );
   }
 
-  Widget _versions(Message message) => Container(
-    margin: const EdgeInsets.only(left: 8, bottom: 4),
-    decoration: BoxDecoration(
-      color: const Color(0xC0000000),
-      borderRadius: BorderRadius.circular(24),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (message.versions.length > 1) ...[
-          IconButton(
-            tooltip: 'Earlier version',
-            icon: const Icon(Icons.chevron_left),
-            onPressed: message.active == 0
-                ? null
-                : () => _chat.showVersion(message, message.active - 1),
-          ),
-          Text('${message.active + 1} / ${message.versions.length}'),
-          IconButton(
-            tooltip: 'Later version',
-            icon: const Icon(Icons.chevron_right),
-            onPressed: message.active == message.versions.length - 1
-                ? null
-                : () => _chat.showVersion(message, message.active + 1),
-          ),
-        ],
-        IconButton(
-          tooltip: 'Reroll',
-          icon: const Icon(Icons.refresh),
-          onPressed: _chat.reroll,
+  Widget _versions(Message message) => Padding(
+    padding: const EdgeInsets.only(left: 8, bottom: 4),
+    child: _Lifted(
+      shape: BorderRadius.circular(24),
+      child: Container(
+        decoration: BoxDecoration(
+          color: const Color(0xC0000000),
+          borderRadius: BorderRadius.circular(24),
         ),
-        IconButton(
-          tooltip: 'Continue',
-          icon: const Icon(Icons.keyboard_double_arrow_right),
-          onPressed: _chat.continueReply,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (message.versions.length > 1) ...[
+              IconButton(
+                tooltip: 'Earlier version',
+                icon: const Icon(Icons.chevron_left),
+                onPressed: message.active == 0
+                    ? null
+                    : () => _chat.showVersion(message, message.active - 1),
+              ),
+              Text('${message.active + 1} / ${message.versions.length}'),
+              IconButton(
+                tooltip: 'Later version',
+                icon: const Icon(Icons.chevron_right),
+                onPressed: message.active == message.versions.length - 1
+                    ? null
+                    : () => _chat.showVersion(message, message.active + 1),
+              ),
+            ],
+            IconButton(
+              tooltip: 'Reroll',
+              icon: const Icon(Icons.refresh),
+              onPressed: _chat.reroll,
+            ),
+            IconButton(
+              tooltip: 'Continue',
+              icon: const Icon(Icons.keyboard_double_arrow_right),
+              onPressed: _chat.continueReply,
+            ),
+          ],
         ),
-      ],
+      ),
     ),
   );
 
@@ -349,9 +354,9 @@ class _ChatState extends State<_Chat> {
       (message.id <= _lastOld ? old : recent).add(message);
     }
     final look = _app.look;
-    // On a wide window the art stands beside the story instead of behind it.
-    final width = MediaQuery.sizeOf(context).width;
-    final side = look.showArt && width >= 900 ? width * 0.38 : 0.0;
+    final side = look.showArt && _isWide(context)
+        ? MediaQuery.sizeOf(context).width * 0.38
+        : 0.0;
     return Scaffold(
       extendBodyBehindAppBar: true,
       endDrawer: _ChatPanel(
@@ -361,16 +366,6 @@ class _ChatState extends State<_Chat> {
       ),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
-        flexibleSpace: const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xD9000000), Color(0x00000000)],
-            ),
-          ),
-          child: SizedBox.expand(),
-        ),
         title: Text(_chat.card.name),
         actions: [
           IconButton(
@@ -408,7 +403,13 @@ class _ChatState extends State<_Chat> {
                     stops: [0.7, 1],
                     colors: [Colors.black, Colors.transparent],
                   ).createShader(area),
-                  child: CharacterArt(card: _chat.card, letterSize: 180),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CharacterArt(card: _chat.card, letterSize: 180),
+                      const _DarkEdges(),
+                    ],
+                  ),
                 ),
               ),
             )
@@ -430,6 +431,7 @@ class _ChatState extends State<_Chat> {
                 ),
               ),
             ),
+            const _DarkEdges(),
           ],
           Padding(
             padding: EdgeInsets.only(left: side),
@@ -487,106 +489,214 @@ class _ChatState extends State<_Chat> {
     );
   }
 
-  Widget _notice() => Container(
-    margin: const EdgeInsets.symmetric(horizontal: 8),
-    padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-    decoration: BoxDecoration(
-      color: const Color(0xF0000000),
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Row(
-      children: [
-        Expanded(child: Text(_chat.problem ?? 'No reply yet.')),
-        if (_app.connection == null)
-          TextButton(
-            onPressed: () => openConnect(context),
-            child: const Text('Connect'),
-          )
-        else if (_chat.awaitingReply)
-          TextButton(onPressed: _chat.retry, child: const Text('Get a reply')),
-        if (_chat.problem != null)
-          IconButton(
-            tooltip: 'Dismiss',
-            icon: const Icon(Icons.close),
-            onPressed: _chat.dismissProblem,
-          ),
-      ],
+  Widget _notice() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    child: _Lifted(
+      shape: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+        decoration: BoxDecoration(
+          color: const Color(0xF0000000),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            Expanded(child: Text(_chat.problem ?? 'No reply yet.')),
+            if (_app.connection == null)
+              TextButton(
+                onPressed: () => openConnect(context),
+                child: const Text('Connect'),
+              )
+            else if (_chat.awaitingReply)
+              TextButton(
+                onPressed: _chat.retry,
+                child: const Text('Get a reply'),
+              ),
+            if (_chat.problem != null)
+              IconButton(
+                tooltip: 'Dismiss',
+                icon: const Icon(Icons.close),
+                onPressed: _chat.dismissProblem,
+              ),
+          ],
+        ),
+      ),
     ),
   );
 
-  Widget _composer() => Container(
-    margin: const EdgeInsets.all(8),
+  Widget _composer() => Padding(
     padding: const EdgeInsets.all(8),
-    decoration: BoxDecoration(
-      color: const Color(0xEB0E1218),
-      borderRadius: BorderRadius.circular(22),
-    ),
-    child: Column(
-      children: [
-        KindButtons(controller: _text),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+    child: _Lifted(
+      shape: BorderRadius.circular(22),
+      child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: const Color(0xEB0E1218),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Column(
           children: [
-            IconButton(
-              tooltip: 'More',
-              icon: const Icon(Icons.add),
-              onPressed: _working ? null : _tools,
-            ),
-            Expanded(
-              child: CallbackShortcuts(
-                bindings: {
-                  for (final (index, key) in const [
-                    LogicalKeyboardKey.digit1,
-                    LogicalKeyboardKey.digit2,
-                    LogicalKeyboardKey.digit3,
-                    LogicalKeyboardKey.digit4,
-                  ].indexed)
-                    SingleActivator(key, control: true): () =>
-                        _text.pick(PartKind.values[index]),
-                  // On a computer Enter sends and Shift+Enter is a new line.
-                  if (Theme.of(context).platform == TargetPlatform.windows)
-                    const SingleActivator(LogicalKeyboardKey.enter): _send,
-                },
-                child: ListenableBuilder(
-                  listenable: _text,
-                  builder: (context, _) => TextField(
-                    controller: _text,
-                    readOnly: _suggesting != null,
-                    minLines: 1,
-                    maxLines: 6,
-                    textCapitalization: TextCapitalization.sentences,
-                    cursorColor: _text.current.color,
-                    decoration: InputDecoration(
-                      hintText: switch (_text.current) {
-                        PartKind.speech => 'Say something',
-                        PartKind.action => 'Do something',
-                        PartKind.thought => 'Think it. They never see this.',
-                        PartKind.direction => 'Guide the scene',
-                      },
-                      isDense: true,
+            KindButtons(controller: _text),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                IconButton(
+                  tooltip: 'More',
+                  icon: const Icon(Icons.add),
+                  onPressed: _working ? null : _tools,
+                ),
+                Expanded(
+                  child: CallbackShortcuts(
+                    bindings: {
+                      for (final (index, key) in const [
+                        LogicalKeyboardKey.digit1,
+                        LogicalKeyboardKey.digit2,
+                        LogicalKeyboardKey.digit3,
+                        LogicalKeyboardKey.digit4,
+                      ].indexed)
+                        SingleActivator(key, control: true): () =>
+                            _text.pick(PartKind.values[index]),
+                      // On a computer Enter sends and Shift+Enter is a new line.
+                      if (Theme.of(context).platform == TargetPlatform.windows)
+                        const SingleActivator(LogicalKeyboardKey.enter): _send,
+                    },
+                    child: ListenableBuilder(
+                      listenable: _text,
+                      builder: (context, _) => TextField(
+                        controller: _text,
+                        readOnly: _suggesting != null,
+                        minLines: 1,
+                        maxLines: 6,
+                        textCapitalization: TextCapitalization.sentences,
+                        cursorColor: _text.current.color,
+                        decoration: InputDecoration(
+                          hintText: switch (_text.current) {
+                            PartKind.speech => 'Say something',
+                            PartKind.action => 'Do something',
+                            PartKind.thought =>
+                              'Think it. They never see this.',
+                            PartKind.direction => 'Guide the scene',
+                          },
+                          isDense: true,
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
+                const SizedBox(width: 8),
+                _working
+                    ? IconButton.filled(
+                        tooltip: 'Stop',
+                        icon: const Icon(Icons.stop),
+                        onPressed: _stop,
+                      )
+                    : IconButton.filled(
+                        tooltip: 'Send',
+                        icon: const Icon(Icons.send),
+                        onPressed: _send,
+                      ),
+              ],
             ),
-            const SizedBox(width: 8),
-            _working
-                ? IconButton.filled(
-                    tooltip: 'Stop',
-                    icon: const Icon(Icons.stop),
-                    onPressed: _stop,
-                  )
-                : IconButton.filled(
-                    tooltip: 'Send',
-                    icon: const Icon(Icons.send),
-                    onPressed: _send,
-                  ),
           ],
         ),
-      ],
+      ),
     ),
   );
+}
+
+/// On a wide window the art stands beside the story instead of behind it.
+bool _isWide(BuildContext context) => MediaQuery.sizeOf(context).width >= 900;
+
+/// Lifts part of the chat off the art with a soft shadow.
+class _Lifted extends StatelessWidget {
+  const _Lifted({required this.shape, required this.child});
+
+  final BorderRadius shape;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final overArt = AppScope.of(context).look.showArt && !_isWide(context);
+    return CustomPaint(painter: overArt ? _Shadow(shape) : null, child: child);
+  }
+}
+
+/// A shadow with its own shape cut out, so the art still shows through a
+/// bubble. BlurStyle.outer should do this, but it leaves a dark box inside
+/// large shapes.
+class _Shadow extends CustomPainter {
+  const _Shadow(this.shape);
+
+  final BorderRadius shape;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final area = shape.toRRect(Offset.zero & size);
+    canvas
+      ..save()
+      ..clipPath(
+        Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(area.outerRect.inflate(40))
+          ..addRRect(area),
+      )
+      ..drawRRect(
+        area.shift(const Offset(0, 3)),
+        Paint()
+          ..color = const Color(0xB3000000)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9),
+      )
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_Shadow old) => old.shape != shape;
+}
+
+/// Darkens the top and bottom of the art, so the name and buttons can be read
+/// on any picture, however little the user darkens the rest.
+class _DarkEdges extends StatelessWidget {
+  const _DarkEdges();
+
+  static const _dark = Color(0xA6000000);
+  static const _clear = Color(0x00000000);
+
+  @override
+  Widget build(BuildContext context) {
+    // Includes the bar with the name.
+    final top = MediaQuery.paddingOf(context).top;
+    return Stack(
+      children: [
+        // Stays dark behind the whole bar and fades out below it.
+        Align(
+          alignment: Alignment.topCenter,
+          child: _fade(
+            top + 72,
+            const [_dark, _dark, _clear],
+            [0, top / (top + 72), 1],
+          ),
+        ),
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: _fade(200, const [_clear, _dark], const [0, 1]),
+        ),
+      ],
+    );
+  }
+
+  Widget _fade(double height, List<Color> colors, List<double> stops) =>
+      Container(
+        height: height,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: colors,
+            stops: stops,
+          ),
+        ),
+      );
 }
 
 class _Bubble extends StatelessWidget {
@@ -605,22 +715,25 @@ class _Bubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.fromLTRB(fromUser ? 40 : 8, 4, fromUser ? 8 : 40, 4),
-    child: Material(
-      color: fromUser
-          ? Color.lerp(
-              const Color(0xFF10141B),
-              Theme.of(context).colorScheme.primaryContainer,
-              0.45,
-            )!.withValues(alpha: 0.9)
-          : const Color(0xCC0B0E13),
-      borderRadius: _shape,
-      child: InkWell(
+    child: _Lifted(
+      shape: _shape,
+      child: Material(
+        color: fromUser
+            ? Color.lerp(
+                const Color(0xFF10141B),
+                Theme.of(context).colorScheme.primaryContainer,
+                0.45,
+              )!.withValues(alpha: 0.9)
+            : const Color(0xCC0B0E13),
         borderRadius: _shape,
-        onLongPress: onOptions,
-        onSecondaryTap: onOptions,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: child,
+        child: InkWell(
+          borderRadius: _shape,
+          onLongPress: onOptions,
+          onSecondaryTap: onOptions,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: child,
+          ),
         ),
       ),
     ),

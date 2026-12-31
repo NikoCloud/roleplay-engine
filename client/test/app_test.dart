@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'package:engine/engine.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roleplay_app/app_model.dart';
 import 'package:roleplay_app/starters.dart';
@@ -676,6 +678,68 @@ void main() {
     expect(again.replies.maxTokens, 300);
     expect(again.persona.name, 'B');
   });
+
+  for (final (name, size) in [('phone', phone), ('computer', computer)]) {
+    testWidgets('$name: the top can be read on a white picture', (
+      tester,
+    ) async {
+      final art = await tester.runAsync(() async {
+        final paint = ui.PictureRecorder();
+        Canvas(paint).drawColor(Colors.white, BlendMode.src);
+        final image = await paint.endRecording().toImage(90, 160);
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        return png!.buffer.asUint8List();
+      });
+      final app = TestApp();
+      // As little darkening as the user can pick.
+      app.model.look = app.model.look.copyWith(dim: 0);
+      final id = app.model.addCharacter(
+        CharacterCard.write(name: 'Snow', firstMessage: 'Hello.', art: art),
+      );
+      app.model.renameChat(app.model.startChat(id), 'White');
+      await app.open(tester, size);
+      await tester.tap(find.text('White'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() async {
+        for (final shown in find.byType(Image).evaluate()) {
+          await precacheImage((shown.widget as Image).image, shown);
+        }
+      });
+      await tester.pumpAndSettle();
+
+      final pixels = (await tester.runAsync(() async {
+        final layer =
+            tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+        final image = await layer.toImage(Offset.zero & size);
+        return image.toByteData();
+      }))!;
+      double lightAt(Offset place) {
+        final at = (place.dy.floor() * size.width.toInt() + place.dx.floor());
+        return Color(
+          0xFF000000 | pixels.getUint32(at * 4) >> 8,
+        ).computeLuminance();
+      }
+
+      final bar = find.byType(AppBar);
+      final title = find.descendant(of: bar, matching: find.text('Snow'));
+      final words = Theme.of(
+        tester.element(title),
+      ).colorScheme.onSurface.computeLuminance();
+      // The picture is really there, and really white.
+      expect(lightAt(Offset(40, size.height * 0.2)), greaterThan(0.9));
+      for (final part in [title, find.byTooltip('Chat settings')]) {
+        final area = tester.getRect(part);
+        for (final place in [
+          area.topLeft + const Offset(-2, 0),
+          area.centerLeft + const Offset(-2, 0),
+          area.bottomLeft + const Offset(-2, -1),
+        ]) {
+          final contrast = (words + 0.05) / (lightAt(place) + 0.05);
+          expect(contrast, greaterThan(4.5), reason: '$part at $place');
+        }
+      }
+    });
+  }
 
   testWidgets('resizing keeps the open place', (tester) async {
     await TestApp().open(tester, computer);
