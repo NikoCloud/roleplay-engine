@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:engine/engine.dart';
 import 'package:flutter/foundation.dart';
@@ -45,35 +46,91 @@ class AppModel extends ChangeNotifier {
   final _cards = <int, CharacterCard>{};
   final _colors = <int, ColorScheme>{};
 
-  ModelConnection? connection;
+  /// Every saved model. The keys are in here, so it only goes to the vault.
+  List<ModelConnection> models = const [];
+  String? _defaultModel;
+
+  /// The model for everything that doesn't pick its own.
+  ModelConnection? get connection =>
+      models.where((model) => model.id == _defaultModel).firstOrNull ??
+      models.firstOrNull;
+
+  /// The model a chat uses, which is the default unless it picked one.
+  ModelConnection? connectionFor(int chatId) {
+    final picked = store.chatSettings(chatId)['model'];
+    return models.where((model) => model.id == picked).firstOrNull ??
+        connection;
+  }
 
   Future<void> load() async {
     try {
       final saved = await _vault.read();
       if (saved == null) return;
       final json = jsonDecode(saved) as Map<String, Object?>;
-      connection = ModelConnection(
-        address: Uri.parse(json['address']! as String),
-        model: json['model']! as String,
-        key: json['key']! as String,
-      );
+      models = [
+        // Until 0.6.0 there was only one, by itself.
+        if (json['models'] case final List<Object?> list)
+          for (final item in list)
+            ModelConnection.fromJson(item! as Map<String, Object?>)
+        else
+          ModelConnection.fromJson({...json, 'id': 'first'}),
+      ];
+      _defaultModel = json['default'] as String?;
     } catch (_) {
       // Storage the system can't open any more. The user connects again.
-      connection = null;
+      models = const [];
     }
   }
 
-  Future<void> connect(ModelConnection? value) async {
+  Future<void> _saveModels(List<ModelConnection> list, String? using) async {
     await _vault.write(
-      value == null
+      list.isEmpty
           ? null
           : jsonEncode({
-              'address': '${value.address}',
-              'model': value.model,
-              'key': value.key,
+              'models': [for (final model in list) model.toJson()],
+              'default': using,
             }),
     );
-    connection = value;
+    models = list;
+    _defaultModel = using;
+    notifyListeners();
+  }
+
+  /// Saves a model and uses it from now on. It takes the place of [change],
+  /// or of the same one saved before.
+  Future<void> connect(ModelConnection value, {ModelConnection? change}) {
+    final old =
+        change ??
+        models
+            .where(
+              (model) =>
+                  model.address == value.address && model.model == value.model,
+            )
+            .firstOrNull;
+    final saved = ModelConnection(
+      address: value.address,
+      model: value.model,
+      key: value.key,
+      id: old?.id ?? newId(),
+    );
+    return _saveModels(
+      old == null
+          ? [...models, saved]
+          : [for (final model in models) model.id == old.id ? saved : model],
+      change == null ? saved.id : _defaultModel,
+    );
+  }
+
+  Future<void> useModel(String id) => _saveModels(models, id);
+
+  Future<void> removeModel(String id) => _saveModels([
+    for (final model in models)
+      if (model.id != id) model,
+  ], _defaultModel);
+
+  /// Lets a chat do something its own way. Null goes back to the app's.
+  void setChatSetting(int chatId, String name, Object? value) {
+    store.setChatSetting(chatId, name, value);
     notifyListeners();
   }
 
@@ -95,25 +152,11 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  late ReplySettings _replies = () {
-    final json = _saved('replies');
-    return ReplySettings(
-      temperature: (json['temperature'] as num?)?.toDouble(),
-      maxTokens: json['maxTokens'] as int?,
-      contextTokens: (json['contextTokens'] as int?) ?? 12000,
-    );
-  }();
+  late ReplySettings _replies = ReplySettings.fromJson(_saved('replies'));
   ReplySettings get replies => _replies;
   set replies(ReplySettings value) {
     _replies = value;
-    store.setSetting(
-      'replies',
-      jsonEncode({
-        'temperature': value.temperature,
-        'maxTokens': value.maxTokens,
-        'contextTokens': value.contextTokens,
-      }),
-    );
+    store.setSetting('replies', jsonEncode(value.toJson()));
     notifyListeners();
   }
 
@@ -479,6 +522,14 @@ class AppModel extends ChangeNotifier {
   void chatChanged() {
     if (!_closed) notifyListeners();
   }
+}
+
+/// Tells things apart that have no number of their own.
+String newId() {
+  final random = Random();
+  return [
+    for (var i = 0; i < 4; i++) random.nextInt(1 << 16).toRadixString(36),
+  ].join('-');
 }
 
 /// A calm color for someone without art, always the same for the same name.

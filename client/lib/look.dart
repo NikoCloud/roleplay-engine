@@ -117,6 +117,7 @@ class LookSettings {
     this.storySize = 17,
     this.dim = 0.35,
     this.showArt = true,
+    this.showThinking = false,
   });
 
   factory LookSettings.fromJson(Map<String, Object?> json) => LookSettings(
@@ -124,6 +125,7 @@ class LookSettings {
     storySize: ((json['storySize'] as num?) ?? 17).toDouble().clamp(13, 28),
     dim: ((json['dim'] as num?) ?? 0.35).toDouble().clamp(0, 0.8),
     showArt: json['showArt'] != false,
+    showThinking: json['showThinking'] == true,
   );
 
   final ThemeMode mode;
@@ -133,11 +135,15 @@ class LookSettings {
   final double dim;
   final bool showArt;
 
+  /// Whether the model's thinking can be opened above each reply.
+  final bool showThinking;
+
   Map<String, Object?> toJson() => {
     'mode': mode.name,
     'storySize': storySize,
     'dim': dim,
     'showArt': showArt,
+    'showThinking': showThinking,
   };
 
   LookSettings copyWith({
@@ -145,10 +151,12 @@ class LookSettings {
     double? storySize,
     double? dim,
     bool? showArt,
+    bool? showThinking,
   }) => LookSettings(
     mode: mode ?? this.mode,
     storySize: storySize ?? this.storySize,
     dim: dim ?? this.dim,
     showArt: showArt ?? this.showArt,
+    showThinking: showThinking ?? this.showThinking,
   );
 }

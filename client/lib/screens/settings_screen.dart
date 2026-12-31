@@ -1,9 +1,12 @@
+import 'dart:math';
+
 import 'package:engine/engine.dart';
 import 'package:flutter/material.dart';
 
 import '../app_model.dart';
 import '../widgets/common.dart';
-import 'connect_screen.dart';
+import '../widgets/items_page.dart';
+import 'models_screen.dart';
 import 'personas_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -23,14 +26,16 @@ class SettingsScreen extends StatelessWidget {
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 20),
               leading: const Icon(Icons.memory),
-              title: const Text('Model'),
+              title: const Text('Models'),
               subtitle: Text(
                 connection == null
                     ? 'Not connected'
-                    : '${connection.model}\n${connection.address}',
+                    : app.models.length == 1
+                    ? connection.model
+                    : '${connection.model}, and ${app.models.length - 1} more',
               ),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => openConnect(context),
+              onTap: () => openModels(context),
             ),
             ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 20),
@@ -62,7 +67,11 @@ class SettingsScreen extends StatelessWidget {
             const SizedBox(height: 12),
             const LookControls(),
             const _Heading('Replies'),
-            const ReplyControls(),
+            ReplyControls(
+              now: app.replies,
+              onChange: (value) => app.replies = value,
+            ),
+            const ModelJobControls(),
           ],
         ),
       ),
@@ -116,11 +125,14 @@ class _SettingSliderState extends State<SettingSlider> {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          // On two lines when both don't fit on one.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 12,
             children: [
-              Expanded(child: Text(widget.label)),
+              Text(widget.label),
               Text(
                 widget.say(value),
                 style: TextStyle(
@@ -187,22 +199,13 @@ class LookControls extends StatelessWidget {
   }
 }
 
-class ReplyControls extends StatelessWidget {
-  const ReplyControls({super.key});
-
-  static const _lengths = <int?>[null, 150, 300, 600, 1200, 2400];
-  static const _memory = [4000, 8000, 12000, 24000, 48000, 96000];
+/// What the model does besides writing, for every chat.
+class ModelJobControls extends StatelessWidget {
+  const ModelJobControls({super.key});
 
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final now = app.replies;
-    void save({double? temperature, int? maxTokens, int? contextTokens}) =>
-        app.replies = ReplySettings(
-          temperature: temperature,
-          maxTokens: maxTokens,
-          contextTokens: contextTokens ?? now.contextTokens,
-        );
     return Column(
       children: [
         SwitchListTile(
@@ -226,64 +229,118 @@ class ReplyControls extends StatelessWidget {
           value: app.readsNewCards,
           onChanged: (value) => app.readsNewCards = value,
         ),
-        SettingSlider(
-          label: 'Creativity',
-          // The far left leaves it to the server.
-          value: now.temperature ?? 0,
-          min: 0,
-          max: 2,
-          steps: 20,
-          say: (value) =>
-              value == 0 ? 'Server decides' : value.toStringAsFixed(1),
-          onDone: (value) => save(
-            temperature: value == 0
-                ? null
-                : double.parse(value.toStringAsFixed(1)),
-            maxTokens: now.maxTokens,
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+          title: const Text("Show the model's thinking"),
+          subtitle: const Text(
+            'Some models think before they answer. This lets you open it '
+            'above a reply.',
           ),
-        ),
-        SettingSlider(
-          label: 'Longest reply',
-          value: _lengths.indexOf(now.maxTokens).toDouble(),
-          min: 0,
-          max: _lengths.length - 1,
-          steps: _lengths.length - 1,
-          say: (value) => switch (_lengths[value.round()]) {
-            null => 'No limit',
-            final tokens => 'About ${tokens * 3 ~/ 4} words',
-          },
-          onDone: (value) => save(
-            temperature: now.temperature,
-            maxTokens: _lengths[value.round()],
-          ),
-        ),
-        SettingSlider(
-          label: 'How far back they remember',
-          value: _memory.indexOf(now.contextTokens).toDouble(),
-          min: 0,
-          max: _memory.length - 1,
-          steps: _memory.length - 1,
-          say: (value) =>
-              'About ${_memory[value.round()] * 3 ~/ 4000} thousand words',
-          onDone: (value) => save(
-            temperature: now.temperature,
-            maxTokens: now.maxTokens,
-            contextTokens: _memory[value.round()],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Text(
-            'Some models think before they answer, and that counts toward the '
-            'longest reply. If replies come back empty, raise it.',
-            style: TextStyle(
-              fontSize: 13,
-              height: 1.4,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
+          value: app.look.showThinking,
+          onChanged: (value) =>
+              app.look = app.look.copyWith(showThinking: value),
         ),
       ],
     );
   }
+}
+
+/// How replies are written.
+class ReplyControls extends StatelessWidget {
+  const ReplyControls({required this.now, required this.onChange, super.key});
+
+  final ReplySettings now;
+  final ValueChanged<ReplySettings> onChange;
+
+  static const _lengths = <int?>[null, 150, 300, 600, 1200, 2400];
+  static const _memory = [4000, 8000, 12000, 24000, 48000, 96000];
+
+  /// The place of [value] among [steps], or of the nearest one below it.
+  static double _at(List<int?> steps, int? value) => value == null
+      ? 0
+      : max(0, steps.lastIndexWhere((step) => (step ?? 0) <= value)).toDouble();
+
+  /// A slider whose far left leaves it to the server.
+  Widget _dial(
+    String name,
+    String label,
+    num? value,
+    double max,
+    int steps, {
+    double min = 0,
+    int digits = 2,
+  }) => SettingSlider(
+    label: label,
+    value: value?.toDouble() ?? min,
+    min: min,
+    max: max,
+    steps: steps,
+    say: (value) =>
+        value == min ? 'Server decides' : value.toStringAsFixed(digits),
+    onDone: (value) => onChange(
+      now.having(
+        name,
+        value == min ? null : num.parse(value.toStringAsFixed(digits)),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      _dial('temperature', 'Creativity', now.temperature, 2, 20, digits: 1),
+      SettingSlider(
+        label: 'Longest reply',
+        value: _at(_lengths, now.maxTokens),
+        min: 0,
+        max: _lengths.length - 1,
+        steps: _lengths.length - 1,
+        say: (value) => switch (_lengths[value.round()]) {
+          null => 'No limit',
+          final tokens => 'About ${tokens * 3 ~/ 4} words',
+        },
+        onDone: (value) =>
+            onChange(now.having('maxTokens', _lengths[value.round()])),
+      ),
+      SettingSlider(
+        label: 'How far back they remember',
+        value: _at(_memory, now.contextTokens),
+        min: 0,
+        max: _memory.length - 1,
+        steps: _memory.length - 1,
+        say: (value) =>
+            'About ${_memory[value.round()] * 3 ~/ 4000} thousand words',
+        onDone: (value) =>
+            onChange(now.having('contextTokens', _memory[value.round()])),
+      ),
+      const Help(
+        'Some models think before they answer, and that counts toward the '
+        'longest reply. If replies come back empty, raise it.',
+      ),
+      ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 20),
+        shape: const Border(),
+        title: const Text('Fine-tuning'),
+        subtitle: Text(now.hasExtras ? 'Changed' : 'The server decides'),
+        children: [
+          _dial('topP', 'Top-P', now.topP, 1, 20),
+          _dial('topK', 'Top-K', now.topK, 200, 40, digits: 0),
+          _dial('minP', 'Min-P', now.minP, 0.5, 50),
+          _dial(
+            'repeatPenalty',
+            'Repeat penalty',
+            now.repeatPenalty,
+            1.5,
+            50,
+            min: 1,
+          ),
+          const Help(
+            'Top-P, Top-K and Min-P leave out unlikely words. The repeat '
+            "penalty keeps a model from saying the same things. Some services "
+            "don't know all of them.",
+          ),
+        ],
+      ),
+    ],
+  );
 }

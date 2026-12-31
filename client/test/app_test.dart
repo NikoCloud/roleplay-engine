@@ -210,7 +210,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Model'));
+    await tester.tap(find.text('Models'));
     await tester.pumpAndSettle();
     await tester.pageBack();
     await tester.pumpAndSettle();

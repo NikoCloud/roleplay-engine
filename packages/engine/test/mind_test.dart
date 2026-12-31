@@ -773,6 +773,11 @@ void main() {
       sqlite3.open(path)
         ..execute('ALTER TABLE moments DROP COLUMN origin')
         ..execute('DROP TABLE saves')
+        ..execute('ALTER TABLE chats DROP COLUMN settings')
+        ..execute('ALTER TABLE jobs DROP COLUMN thinking')
+        ..execute('DROP TABLE lorebook_characters')
+        ..execute('DROP TABLE lorebooks')
+        ..execute('DROP TABLE files')
         ..execute('UPDATE chats SET remembers = ? WHERE id = ?', [
           first,
           second,

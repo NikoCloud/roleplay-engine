@@ -95,6 +95,7 @@ class JobRecord {
     this.sent = '',
     this.got = '',
     this.changes = const {},
+    this.thinking = '',
   });
 
   final int messageId;
@@ -110,6 +111,10 @@ class JobRecord {
   final String sent;
   final String got;
   final Facts changes;
+
+  /// What the model thought first. It's only here to be looked at, and no
+  /// model is ever sent it.
+  final String thinking;
 }
 
 /// The story file: every character, chat and message, and what changed when.
@@ -190,6 +195,21 @@ class StoryStore {
       messages INTEGER NOT NULL, preview TEXT NOT NULL, body TEXT NOT NULL,
       UNIQUE(character_id, content_id));
     CREATE INDEX saves_character ON saves(character_id, made);
+    ''',
+    '''
+    ALTER TABLE chats ADD COLUMN settings TEXT NOT NULL DEFAULT '{}';
+    ALTER TABLE jobs ADD COLUMN thinking TEXT NOT NULL DEFAULT '';
+    CREATE TABLE lorebooks(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL, body TEXT NOT NULL, everyone INTEGER NOT NULL);
+    CREATE TABLE lorebook_characters(
+      lorebook_id INTEGER NOT NULL
+        REFERENCES lorebooks(id) ON DELETE CASCADE,
+      character_id INTEGER NOT NULL
+        REFERENCES characters(id) ON DELETE CASCADE,
+      PRIMARY KEY(lorebook_id, character_id));
+    CREATE TABLE files(
+      id TEXT PRIMARY KEY, type TEXT NOT NULL, data BLOB NOT NULL);
     ''',
   ];
 
@@ -372,8 +392,9 @@ class StoryStore {
     late int copy;
     _together(() {
       _db.execute(
-        'INSERT INTO chats(character_id, used, title, note) '
-        'SELECT character_id, ?, title, note FROM chats WHERE id = ?',
+        'INSERT INTO chats(character_id, used, title, note, settings) '
+        'SELECT character_id, ?, title, note, settings FROM chats '
+        'WHERE id = ?',
         [_nextUse(), id],
       );
       copy = _db.lastInsertRowId;
@@ -393,8 +414,9 @@ class StoryStore {
       for (final (index, to) in ids(copy).indexed) {
         _db.execute(
           'INSERT INTO jobs(chat_id, message_id, print, name, status, ms, '
-          'sent, got, changes) SELECT ?, ?, print, name, status, ms, sent, '
-          'got, changes FROM jobs WHERE chat_id = ? AND message_id = ? '
+          'sent, got, changes, thinking) SELECT ?, ?, print, name, status, ms, '
+          'sent, got, changes, thinking FROM jobs '
+          'WHERE chat_id = ? AND message_id = ? '
           'ORDER BY id',
           [copy, to, id, from[index]],
         );
@@ -432,6 +454,26 @@ class StoryStore {
 
   void setChatNote(int id, String note) =>
       _db.execute('UPDATE chats SET note = ? WHERE id = ?', [note, id]);
+
+  /// What this chat does its own way, such as which model it uses. Anything
+  /// that isn't here follows the rest of the app.
+  Map<String, Object?> chatSettings(int id) =>
+      jsonDecode(
+            _db.select('SELECT settings FROM chats WHERE id = ?', [
+                  id,
+                ]).single['settings']
+                as String,
+          )
+          as Map<String, Object?>;
+
+  /// Forgets the choice when [value] is null.
+  void setChatSetting(int id, String name, Object? value) {
+    final all = chatSettings(id)..[name] = value;
+    _db.execute('UPDATE chats SET settings = ? WHERE id = ?', [
+      jsonEncode(all..removeWhere((_, value) => value == null)),
+      id,
+    ]);
+  }
 
   void deleteChat(int id) =>
       _db.execute('DELETE FROM chats WHERE id = ?', [id]);
@@ -661,7 +703,7 @@ class StoryStore {
     _insertJob(chatId, job.messageId, job);
     // The full text is only for looking into recent turns.
     _db.execute(
-      "UPDATE jobs SET sent = '', got = '' WHERE id = (SELECT id FROM jobs "
+      "UPDATE jobs SET sent = '', got = '', thinking = '' WHERE id = (SELECT id FROM jobs "
       'WHERE chat_id = ? ORDER BY id DESC LIMIT 1 OFFSET 150)',
       [chatId],
     );
@@ -670,7 +712,7 @@ class StoryStore {
   void _insertJob(int chatId, int messageId, JobRecord job) {
     _db.execute(
       'INSERT INTO jobs(chat_id, message_id, print, name, status, ms, sent, '
-      'got, changes) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'got, changes, thinking) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         chatId,
         messageId,
@@ -681,6 +723,7 @@ class StoryStore {
         job.sent,
         job.got,
         jsonEncode(job.changes),
+        job.thinking,
       ],
     );
   }
@@ -699,6 +742,7 @@ class StoryStore {
         took: Duration(milliseconds: row['ms'] as int),
         sent: row['sent'] as String,
         got: row['got'] as String,
+        thinking: row['thinking'] as String,
         changes: (jsonDecode(row['changes'] as String) as Map<String, Object?>)
             .cast<String, String>(),
       ),

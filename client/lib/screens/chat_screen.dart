@@ -10,6 +10,7 @@ import '../widgets/common.dart';
 import '../widgets/kinds.dart';
 import 'connect_screen.dart';
 import 'memory_screen.dart';
+import 'models_screen.dart';
 import 'personality_screen.dart';
 import 'personas_screen.dart';
 import 'settings_screen.dart';
@@ -74,7 +75,7 @@ class _ChatState extends State<_Chat> {
       store: _app.store,
       chatId: widget.chatId,
       card: _app.card(widget.characterId),
-      connection: () => _app.connection,
+      connection: () => _app.connectionFor(widget.chatId),
       persona: () => _app.persona,
       settings: () => _app.replies,
       profile: () => _app.profile(widget.characterId),
@@ -281,6 +282,8 @@ class _ChatState extends State<_Chat> {
           ? CrossAxisAlignment.end
           : CrossAxisAlignment.start,
       children: [
+        if (_app.look.showThinking && !message.fromUser)
+          _Thinking(rewriting ? _chat.thinking : _chat.thinkingOf(message)),
         _Bubble(
           fromUser: message.fromUser,
           onOptions: () => _options(message),
@@ -461,7 +464,10 @@ class _ChatState extends State<_Chat> {
                                 children: [
                                   for (final message in recent)
                                     _bubble(message),
-                                  if (_chat.busy && _chat.rewriting == null)
+                                  if (_chat.busy &&
+                                      _chat.rewriting == null) ...[
+                                    if (look.showThinking)
+                                      _Thinking(_chat.thinking),
                                     Align(
                                       alignment: Alignment.centerLeft,
                                       child: _Bubble(
@@ -469,6 +475,7 @@ class _ChatState extends State<_Chat> {
                                         child: _Reply(_chat.draft!),
                                       ),
                                     ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -740,6 +747,76 @@ class _Bubble extends StatelessWidget {
   );
 }
 
+/// What the model thought before a reply, closed until it's tapped.
+class _Thinking extends StatefulWidget {
+  const _Thinking(this.text);
+
+  final String text;
+
+  @override
+  State<_Thinking> createState() => _ThinkingState();
+}
+
+class _ThinkingState extends State<_Thinking> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.text.isEmpty) return const SizedBox();
+    final shape = BorderRadius.circular(16);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 40, 4),
+        child: _Lifted(
+          shape: shape,
+          child: Material(
+            color: const Color(0xD90B0E13),
+            borderRadius: shape,
+            child: InkWell(
+              borderRadius: shape,
+              onTap: () => setState(() => _open = !_open),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.psychology_outlined, size: 20),
+                        const SizedBox(width: 8),
+                        const Flexible(child: Text("The model's thinking")),
+                        Icon(_open ? Icons.expand_less : Icons.expand_more),
+                      ],
+                    ),
+                    if (_open)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: SelectableText(
+                          widget.text,
+                          style: TextStyle(
+                            height: 1.45,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _UserText extends StatelessWidget {
   const _UserText(this.parts);
 
@@ -883,6 +960,36 @@ class _ChatPanel extends StatelessWidget {
         : '$here from this chat, $before from a save';
   }
 
+  void _pickModel(BuildContext context, AppModel app) {
+    if (app.models.isEmpty) {
+      openConnect(context);
+      return;
+    }
+    final picked = app.store.chatSettings(chat.chatId)['model'];
+    final own = app.models.any((model) => model.id == picked);
+    void pick(String? id) => app.setChatSetting(chat.chatId, 'model', id);
+    showChoices(context, [
+      (
+        icon: own ? Icons.radio_button_off : Icons.radio_button_checked,
+        name: 'Same as the app (${app.connection!.model})',
+        action: () => pick(null),
+      ),
+      for (final model in app.models)
+        (
+          icon: model.id == picked
+              ? Icons.radio_button_checked
+              : Icons.radio_button_off,
+          name: '${model.model}, ${model.address.host}',
+          action: () => pick(model.id),
+        ),
+      (
+        icon: Icons.settings_outlined,
+        name: 'All models',
+        action: () => openModels(context),
+      ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -910,6 +1017,15 @@ class _ChatPanel extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               onTap: onNote,
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.memory),
+              title: const Text('Model'),
+              subtitle: Text(
+                app.connectionFor(chat.chatId)?.model ?? 'Not connected',
+              ),
+              onTap: () => _pickModel(context, app),
             ),
             ListTile(
               contentPadding: sides,
@@ -967,16 +1083,13 @@ class _ChatPanel extends StatelessWidget {
               ),
               onTap: () => openPersonas(context),
             ),
-            ListTile(
-              contentPadding: sides,
-              leading: const Icon(Icons.memory),
-              title: const Text('Model'),
-              subtitle: Text(app.connection?.model ?? 'Not connected'),
-              onTap: () => openConnect(context),
-            ),
             const LookControls(),
             const SizedBox(height: 12),
-            const ReplyControls(),
+            ReplyControls(
+              now: app.replies,
+              onChange: (value) => app.replies = value,
+            ),
+            const ModelJobControls(),
           ],
         ),
       ),

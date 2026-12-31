@@ -70,6 +70,21 @@ class ChatSession {
 
   // For the log: what the reply was given, and how long it took.
   String _brief = '';
+
+  /// What the model is thinking about the reply being written.
+  String thinking = '';
+
+  /// What it thought before the reply [message], if it's still known.
+  String thinkingOf(Message message) {
+    final at = messages.indexWhere((other) => other.id == message.id);
+    return at < 0
+        ? ''
+        : _doneAt(
+                at,
+              ).where((job) => job.name == replyJob).lastOrNull?.thinking ??
+              '';
+  }
+
   final _clock = Stopwatch();
   Duration? _firstWords;
 
@@ -289,12 +304,22 @@ class ChatSession {
       );
     }
     _brief = prompt.first.content;
+    thinking = '';
     _firstWords = null;
     _clock
       ..reset()
       ..start();
     _stream = _client
-        .reply(model, prompt, settings: settings())
+        .reply(
+          model,
+          prompt,
+          settings: settings(),
+          onThinking: (text) {
+            // Nobody asked for it, so there's nothing to stop.
+            thinking = locked && breaksAgeLock(text) ? '' : text;
+            if (busy) onChange?.call();
+          },
+        )
         .listen(
           (text) {
             if (locked && breaksAgeLock(text)) {
@@ -359,6 +384,7 @@ class ChatSession {
         took: _clock.elapsed,
         sent: _brief,
         got: 'First words after ${_seconds(_firstWords ?? _clock.elapsed)}',
+        thinking: thinking,
       ),
     );
     if (because == null) unawaited(_runJobs());
@@ -562,9 +588,9 @@ class ChatSession {
     return last.role == 'user'
         ? [
             ...prompt.take(prompt.length - 1),
-            (role: 'user', content: '${last.content}\n\n$ask'),
+            PromptMessage('user', '${last.content}\n\n$ask'),
           ]
-        : [...prompt, (role: 'user', content: ask)];
+        : [...prompt, PromptMessage('user', ask)];
   }
 
   static String _joined(String base, String more) {

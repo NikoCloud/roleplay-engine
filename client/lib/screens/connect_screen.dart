@@ -3,14 +3,18 @@ import 'package:flutter/material.dart';
 
 import '../app_model.dart';
 
-Future<void> openConnect(BuildContext context) => Navigator.push(
-  context,
-  MaterialPageRoute<void>(builder: (_) => const ConnectScreen()),
-);
+/// Connects another model, or changes the saved one in [change].
+Future<void> openConnect(BuildContext context, {ModelConnection? change}) =>
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => ConnectScreen(change: change)),
+    );
 
 /// The one setup screen without AI, because nothing is connected yet.
 class ConnectScreen extends StatefulWidget {
-  const ConnectScreen({super.key});
+  const ConnectScreen({this.change, super.key});
+
+  final ModelConnection? change;
 
   @override
   State<ConnectScreen> createState() => _ConnectScreenState();
@@ -31,7 +35,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     super.didChangeDependencies();
     if (_app != null) return;
     final app = _app = AppScope.of(context);
-    if (app.connection case final now?) {
+    if (widget.change case final now?) {
       _address.text = '${now.address}';
       _key.text = now.key;
     }
@@ -101,6 +105,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
     try {
       await _app!.connect(
         ModelConnection(address: server.address, model: model, key: key),
+        change: widget.change,
       );
     } on Exception {
       if (!mounted) return;
@@ -118,7 +123,11 @@ class _ConnectScreenState extends State<ConnectScreen> {
   Widget build(BuildContext context) {
     final idle = _busy == null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Connect a model')),
+      appBar: AppBar(
+        title: Text(
+          widget.change == null ? 'Connect a model' : 'Change this model',
+        ),
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(

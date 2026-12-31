@@ -428,7 +428,7 @@ void main() {
               address: Uri.parse('http://127.0.0.1:${silent.port}/v1'),
               model: 'tiny',
             ),
-            [(role: 'user', content: 'hi')],
+            [const PromptMessage('user', 'hi')],
           )
           .listen(null);
       await asked.future;

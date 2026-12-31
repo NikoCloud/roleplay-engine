@@ -89,18 +89,15 @@ List<PromptMessage> buildPrompt({
     final role = message.fromUser ? 'user' : 'assistant';
     if (history.isNotEmpty && history.first.role == role) {
       // Some models refuse two messages in a row from the same side.
-      history.first = (
-        role: role,
-        content: '$text\n\n${history.first.content}',
-      );
+      history.first = PromptMessage(role, '$text\n\n${history.first.content}');
     } else {
-      history.insert(0, (role: role, content: text));
+      history.insert(0, PromptMessage(role, text));
     }
   }
   return [
-    (role: 'system', content: about),
+    PromptMessage('system', about),
     if (history.isEmpty || history.first.role != 'user')
-      (role: 'user', content: '[Scene: the story starts.]'),
+      const PromptMessage('user', '[Scene: the story starts.]'),
     ...history,
   ];
 }

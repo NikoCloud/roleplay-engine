@@ -2,7 +2,7 @@ import 'package:engine/engine.dart';
 import 'package:flutter/material.dart';
 
 import '../app_model.dart';
-import '../widgets/common.dart';
+import '../widgets/items_page.dart';
 
 Future<void> openPersonas(BuildContext context) => Navigator.push(
   context,
@@ -34,74 +34,35 @@ class PersonasScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final personas = app.personas;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Personas')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _edit(context, app, null),
-        icon: const Icon(Icons.add),
-        label: const Text('New persona'),
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: 96),
-              children: [
-                for (final (index, persona) in personas.indexed)
-                  ListTile(
-                    leading: Icon(
-                      index == app.personaIndex
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_off,
-                    ),
-                    selected: index == app.personaIndex,
-                    title: Text(
-                      persona.name.isEmpty ? 'No name yet' : persona.name,
-                    ),
-                    subtitle: persona.about.isEmpty
-                        ? null
-                        : Text(
-                            persona.about,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                    onTap: () => app.savePersonas(personas, index),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Edit ${persona.name}',
-                          icon: const Icon(Icons.edit_outlined),
-                          onPressed: () => _edit(context, app, index),
-                        ),
-                        if (personas.length > 1)
-                          IconButton(
-                            tooltip: 'Delete ${persona.name}',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () async {
-                              if (!await confirmDelete(
-                                context,
-                                'Delete this persona?',
-                                'Your chats stay as they are.',
-                              )) {
-                                return;
-                              }
-                              final using = app.personaIndex;
-                              app.savePersonas(
-                                [...personas]..removeAt(index),
-                                using > index ? using - 1 : using,
-                              );
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
+    return ItemsPage(
+      title: 'Personas',
+      addLabel: 'New persona',
+      onAdd: () => _edit(context, app, null),
+      items: [
+        for (final (index, persona) in personas.indexed)
+          Item(
+            title: persona.name.isEmpty ? 'No name yet' : persona.name,
+            subtitle: persona.about,
+            leading: pickedMark(index == app.personaIndex),
+            selected: index == app.personaIndex,
+            onTap: () => app.savePersonas(personas, index),
+            trailing: IconButton(
+              tooltip: 'Edit ${persona.name}',
+              icon: const Icon(Icons.edit_outlined),
+              onPressed: () => _edit(context, app, index),
             ),
+            deleteNote: 'Your chats stay as they are.',
+            onDelete: personas.length == 1
+                ? null
+                : () {
+                    final using = app.personaIndex;
+                    app.savePersonas(
+                      [...personas]..removeAt(index),
+                      using > index ? using - 1 : using,
+                    );
+                  },
           ),
-        ),
-      ),
+      ],
     );
   }
 }

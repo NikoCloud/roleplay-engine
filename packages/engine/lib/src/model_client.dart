@@ -21,11 +21,31 @@ class ModelConnection {
     required this.address,
     required this.model,
     this.key = '',
+    this.id = '',
   });
+
+  factory ModelConnection.fromJson(Map<String, Object?> json) =>
+      ModelConnection(
+        address: Uri.parse(json['address']! as String),
+        model: json['model']! as String,
+        key: json['key'] as String? ?? '',
+        id: json['id'] as String? ?? '',
+      );
 
   final Uri address;
   final String model;
   final String key;
+
+  /// What a chat remembers its own model by.
+  final String id;
+
+  /// With the key, so this only ever goes into secure storage.
+  Map<String, Object?> toJson() => {
+    'address': '$address',
+    'model': model,
+    'key': key,
+    'id': id,
+  };
 
   @override
   String toString() => 'ModelConnection($address, $model)';
@@ -37,16 +57,65 @@ class ReplySettings {
     this.temperature,
     this.maxTokens,
     this.contextTokens = 12000,
+    this.topP,
+    this.topK,
+    this.minP,
+    this.repeatPenalty,
   });
+
+  factory ReplySettings.fromJson(Map<String, Object?> json) {
+    num? number(String name) => switch (json[name]) {
+      final num value => value,
+      _ => null,
+    };
+    return ReplySettings(
+      temperature: number('temperature')?.toDouble(),
+      maxTokens: number('maxTokens')?.toInt(),
+      contextTokens: number('contextTokens')?.toInt() ?? 12000,
+      topP: number('topP')?.toDouble(),
+      topK: number('topK')?.toInt(),
+      minP: number('minP')?.toDouble(),
+      repeatPenalty: number('repeatPenalty')?.toDouble(),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'temperature': temperature,
+    'maxTokens': maxTokens,
+    'contextTokens': contextTokens,
+    'topP': topP,
+    'topK': topK,
+    'minP': minP,
+    'repeatPenalty': repeatPenalty,
+  };
+
+  bool get hasExtras =>
+      [topP, topK, minP, repeatPenalty].any((value) => value != null);
+
+  /// A copy with the setting called [name] changed.
+  ReplySettings having(String name, num? value) =>
+      ReplySettings.fromJson({...toJson(), name: value});
 
   final double? temperature;
   final int? maxTokens;
+
+  /// Which words the model may pick from. Not every service knows these.
+  final double? topP;
+  final int? topK;
+  final double? minP;
+  final double? repeatPenalty;
 
   /// Roughly how much of the story the model is sent.
   final int contextTokens;
 }
 
-typedef PromptMessage = ({String role, String content});
+/// One message of what the model is sent.
+class PromptMessage {
+  const PromptMessage(this.role, this.content);
+
+  final String role;
+  final String content;
+}
 
 /// Talks to any server that speaks the OpenAI chat format.
 class ModelClient {
@@ -122,10 +191,12 @@ class ModelClient {
   /// Streams a reply. Each event is the whole visible reply so far.
   ///
   /// Cancelling hangs up at once, even while the model is still silent.
+  /// [onThinking] hears everything the model has thought so far.
   Stream<String> reply(
     ModelConnection connection,
     List<PromptMessage> prompt, {
     ReplySettings settings = const ReplySettings(),
+    void Function(String thinking)? onThinking,
   }) {
     final client = _newClient();
     late final StreamController<String> out;
@@ -136,6 +207,7 @@ class ModelClient {
         connection,
         prompt,
         settings,
+        onThinking,
       ).listen(out.add, onError: out.addError, onDone: out.close),
       onCancel: () {
         // Hanging up makes the reader fail, and nobody needs to hear that.
@@ -151,6 +223,7 @@ class ModelClient {
     ModelConnection connection,
     List<PromptMessage> prompt,
     ReplySettings settings,
+    void Function(String thinking)? onThinking,
   ) async* {
     try {
       _protectKey(connection.address, connection.key);
@@ -164,6 +237,12 @@ class ModelClient {
               'stream': true,
               'temperature': ?settings.temperature,
               'max_tokens': ?settings.maxTokens,
+              'top_p': ?settings.topP,
+              'top_k': ?settings.topK,
+              'min_p': ?settings.minP,
+              // Servers don't agree on what this one is called.
+              'repeat_penalty': ?settings.repeatPenalty,
+              'repetition_penalty': ?settings.repeatPenalty,
               'messages': [
                 for (final message in prompt)
                   {'role': message.role, 'content': message.content},
@@ -172,10 +251,28 @@ class ModelClient {
       // Reading a long chat can take a while before the first word.
       const patience = Duration(minutes: 3);
       final response = await client.send(request).timeout(patience);
-      if (response.statusCode != 200) throw _problemFor(response.statusCode);
+      if (response.statusCode != 200) {
+        throw response.statusCode == 400 && settings.hasExtras
+            ? const ModelException(
+                "The server refused the request. It may not know Top-P, Top-K, "
+                'Min-P or the repeat penalty, so try leaving those to it.',
+                status: 400,
+              )
+            : _problemFor(response.statusCode);
+      }
 
       final raw = StringBuffer();
+      final apart = StringBuffer();
       var shown = '';
+      var thought = '';
+      void think() {
+        final now = [
+          '$apart'.trim(),
+          reasoningIn('$raw'),
+        ].where((text) => text.isNotEmpty).join('\n\n');
+        if (now != thought) onThinking?.call(thought = now);
+      }
+
       var finished = false;
       final lines = response.stream
           .timeout(patience)
@@ -198,14 +295,27 @@ class ModelClient {
         final choice = choices.first as Map;
         if (choice['finish_reason'] != null) finished = true;
         final delta = choice['delta'];
-        final text = delta is Map ? delta['content'] : null;
+        if (delta is! Map) continue;
+        if (delta['reasoning_content'] ?? delta['reasoning']
+            case final String more when more.isNotEmpty) {
+          apart.write(more);
+          think();
+        }
+        final text = delta['content'];
         if (text is! String || text.isEmpty) continue;
         raw.write(text);
+        think();
         final visible = withoutReasoning(raw.toString());
         if (visible != shown) yield shown = visible;
       }
       if (!finished) throw _dropped;
       if (shown.trim().isEmpty) {
+        if (thought.isNotEmpty) {
+          throw const ModelException(
+            'The model only thought and never answered. Raise “Longest '
+            'reply” in Settings, or try again.',
+          );
+        }
         throw const ModelException('The model sent an empty reply. Try again.');
       }
     } on TimeoutException {
@@ -313,6 +423,16 @@ bool isPrivateHost(String host) {
       (b[0] == 172 && b[1] >= 16 && b[1] < 32) ||
       (b[0] == 192 && b[1] == 168) ||
       (b[0] == 100 && b[1] >= 64 && b[1] < 128);
+}
+
+/// A model's private reasoning, when it's mixed into the reply.
+String reasoningIn(String raw) {
+  const open = '<think>';
+  final end = raw.lastIndexOf('</think>');
+  final text = (end < 0 ? raw : raw.substring(0, end)).trimLeft();
+  if (text.startsWith(open)) return text.substring(open.length).trim();
+  // Some servers leave out the opening mark.
+  return end < 0 ? '' : text.trim();
 }
 
 /// Hides a model's private reasoning when it's mixed into the reply.
