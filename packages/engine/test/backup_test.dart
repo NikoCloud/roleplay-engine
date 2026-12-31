@@ -38,9 +38,17 @@ void main() {
     );
     store.addMessage(chat, 2, Message.character(['One two', 'Three']));
   });
-  tearDown(() {
+  tearDown(() async {
     store.close();
-    folder.deleteSync(recursive: true);
+    // Windows may still be scanning the new files.
+    for (var left = 20; ; left--) {
+      try {
+        return folder.deleteSync(recursive: true);
+      } on FileSystemException {
+        if (left == 0) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
   });
 
   test('a backup brings everything back', () {

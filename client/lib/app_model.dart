@@ -169,9 +169,9 @@ class AppModel extends ChangeNotifier {
     store.close();
     var worked = false;
     try {
-      File('$place.now').renameSync('$place.before');
+      await _move('$place.now', '$place.before');
       // One step, so there's a whole file at any moment.
-      File(incoming).renameSync(place);
+      await _move(incoming, place);
       worked = true;
     } on FileSystemException {
       // The old file is still there.
@@ -196,6 +196,19 @@ class AppModel extends ChangeNotifier {
           'Left out:\n${report.leftOut.take(12).join('\n')}'
               '${report.leftOut.length > 12 ? '\nand more' : ''}',
       ].join('\n\n');
+  }
+
+  /// Virus scanners hold on to new files for a moment, so it tries again.
+  static Future<void> _move(String from, String to) async {
+    for (var left = 10; ; left--) {
+      try {
+        File(from).renameSync(to);
+        return;
+      } on FileSystemException {
+        if (left == 0) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
   }
 
   /// Reads every setting of a backup once, so a broken one is found while

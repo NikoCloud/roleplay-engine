@@ -190,6 +190,15 @@ class StoryStore {
   StoryStore.inMemory() : this._(sqlite3.openInMemory(), null);
 
   StoryStore._(this._db, this.path) {
+    try {
+      _upgrade();
+    } catch (_) {
+      _db.close();
+      rethrow;
+    }
+  }
+
+  void _upgrade() {
     _db.execute('PRAGMA foreign_keys = ON');
     final version = _db.userVersion;
     if (version > _upgrades.length) {
