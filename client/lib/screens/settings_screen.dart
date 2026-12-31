@@ -205,6 +205,16 @@ class ReplyControls extends StatelessWidget {
         );
     return Column(
       children: [
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+          title: const Text('Keep track of the story'),
+          subtitle: const Text(
+            'After each reply, the model notes places, clothes, things and '
+            'feelings. That is two more short requests per reply.',
+          ),
+          value: app.keepsTrack,
+          onChanged: (value) => app.keepsTrack = value,
+        ),
         SettingSlider(
           label: 'Creativity',
           // The far left leaves it to the server.

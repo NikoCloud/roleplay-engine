@@ -63,7 +63,11 @@ void main() {
       expect(find.byTooltip('Stop'), findsOneWidget);
       await tester.pumpAndSettle();
       expect(find.textContaining('Tea?'), findsOneWidget);
-      expect(app.prompts.single, isNot(contains('looks cold')));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      // The reply, and the two notes about what changed.
+      expect(app.prompts, hasLength(3));
+      expect(app.prompts.join(), isNot(contains('looks cold')));
       expect(tester.takeException(), isNull);
     });
   }
@@ -160,6 +164,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     expect(tester.getTopLeft(reading), before);
     await tester.pumpAndSettle();
+    // Lets the notes after the reply finish.
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
   });
 
   testWidgets('large system text fits on every screen', (tester) async {
@@ -306,6 +314,74 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(app.model.persona.name, 'Sam');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reading a card fills the sheet, and the user can change it', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.connect();
+    final id = app.model.addCharacter(starter);
+    app.answer = (prompt) => prompt.contains('that say it')
+        ? '{"records": [{"text": "She is tall.", "quote": "Tall, weathered"}]}'
+        : prompt.contains('right when the story starts')
+        ? '{"character_place": "the lighthouse"}'
+        : '{"level": "high", "how": "stated", "quote": "Dry humor"}';
+    await app.open(tester, phone);
+    await tester.tap(find.text('Characters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(starter.name));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Character sheet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Character sheet'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read the card'));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(app.model.profile(id).leftFor(starter), 0);
+    expect(find.text('Read the card again'), findsOneWidget);
+
+    await tester.tap(find.text('She is tall.').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'She is short.');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Yours'), findsOneWidget);
+    // It was saved, not only shown.
+    final saved = app.model.store.profile(id);
+    expect(saved.records['about']!.single.text, 'She is short.');
+    expect(saved.replacesCard, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the log shows what was sent and what changed', (tester) async {
+    final app = TestApp();
+    await app.connect();
+    app.model.startChat(app.model.addCharacter(starter));
+    app.answer = (prompt) => prompt.contains('Where is everyone')
+        ? '{"character_place": "the beach"}'
+        : null;
+    await app.open(tester, phone);
+    await tester.tap(find.text(starter.name));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'To the beach');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.tap(find.byTooltip('Chat settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('the beach'), findsOneWidget);
+    await tester.tap(find.text('Behind each reply'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 changed'), findsOneWidget);
+    await tester.tap(find.text('Reply'));
+    await tester.pumpAndSettle();
+    expect(find.text('The brief'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

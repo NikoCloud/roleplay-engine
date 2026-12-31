@@ -9,8 +9,10 @@ import '../look.dart';
 import '../widgets/common.dart';
 import '../widgets/kinds.dart';
 import 'connect_screen.dart';
+import 'personality_screen.dart';
 import 'personas_screen.dart';
 import 'settings_screen.dart';
+import 'turn_log_screen.dart';
 
 Future<void> openChat(BuildContext context, int chatId, int characterId) =>
     Navigator.push(
@@ -74,6 +76,8 @@ class _ChatState extends State<_Chat> {
       connection: () => _app.connection,
       persona: () => _app.persona,
       settings: () => _app.replies,
+      profile: () => _app.profile(widget.characterId),
+      keepsTrack: () => _app.keepsTrack,
       client: _app.client,
     );
     if (chat.messages.isNotEmpty) _lastOld = chat.messages.last.id;
@@ -710,6 +714,7 @@ class _ChatPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final note = app.store.chatNote(chat.chatId);
+    final now = chat.now;
     final heading = Theme.of(context).textTheme.titleLarge;
     const sides = EdgeInsets.symmetric(horizontal: 20);
     return Drawer(
@@ -744,6 +749,31 @@ class _ChatPanel extends StatelessWidget {
                       : chat.usedLore.map((entry) => entry.name).join(', '),
                 ),
               ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('Behind each reply'),
+              subtitle: Text(switch (chat.working) {
+                final job? => 'Working on it: ${job.title.toLowerCase()}',
+                null => 'What the model was given, and what changed',
+              }),
+              onTap: () {
+                final theme = Theme.of(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => TurnLogScreen(chat: chat, theme: theme),
+                  ),
+                );
+              },
+            ),
+            if (now.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+                child: Text('Right now', style: heading),
+              ),
+              FactList(now, card: chat.card),
+            ],
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
               child: Text('Every chat', style: heading),

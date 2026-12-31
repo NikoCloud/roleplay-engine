@@ -6,6 +6,7 @@ import '../look.dart';
 import '../widgets/common.dart';
 import 'character_editor.dart';
 import 'chat_screen.dart';
+import 'personality_screen.dart';
 
 Future<void> openCharacter(BuildContext context, int id) => Navigator.push(
   context,
@@ -111,6 +112,13 @@ class CharacterPage extends StatelessWidget {
     );
   }
 
+  String _known(AppModel app, CharacterCard card) {
+    if (app.isReading(id)) return 'Reading the card';
+    final left = app.profile(id).leftFor(card);
+    if (left == 0) return 'Ready, and used instead of the card';
+    return left == Profile.questionsFor(card) ? 'Not read yet' : 'Partly read';
+  }
+
   Widget _about(
     BuildContext context,
     AppModel app,
@@ -153,6 +161,14 @@ class CharacterPage extends StatelessWidget {
             ),
             onTap: () => openChat(context, chat.id, id),
           ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.assignment_ind_outlined),
+          title: const Text('Character sheet'),
+          subtitle: Text(_known(app, card)),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => openPersonality(context, id),
+        ),
         const SizedBox(height: 20),
         Text(
           card.description.isEmpty

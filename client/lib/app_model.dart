@@ -132,6 +132,15 @@ class AppModel extends ChangeNotifier {
   }();
   late int _persona = (_saved('personas')['using'] as int?) ?? 0;
 
+  /// Whether to work out what changed after each reply.
+  late bool _keepsTrack = store.setting('keeps_track') != 'no';
+  bool get keepsTrack => _keepsTrack;
+  set keepsTrack(bool value) {
+    _keepsTrack = value;
+    store.setSetting('keeps_track', value ? 'yes' : 'no');
+    notifyListeners();
+  }
+
   List<Persona> get personas => _personas;
   int get personaIndex => _persona;
   Persona get persona => _personas[_persona];
@@ -182,10 +191,70 @@ class AppModel extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    for (final id in [..._readers.keys]) {
+      stopReading(id);
+    }
     super.dispose();
   }
 
   CharacterCard card(int id) => _cards[id] ??= store.character(id);
+
+  // Personality: what a model or the user worked out from the card.
+
+  final _profiles = <int, Profile>{};
+  final _readers = <int, CardImporter>{};
+  final _readingProblems = <int, String>{};
+
+  Profile profile(int id) => _profiles[id] ??= store.profile(id);
+
+  bool isReading(int id) => _readers.containsKey(id);
+  String? readingProblem(int id) => _readingProblems[id];
+
+  void _saveProfile(int id, Profile profile) {
+    _profiles[id] = profile;
+    store.setProfile(id, profile);
+    notifyListeners();
+  }
+
+  /// Changes the profile by hand, also under a reader that's still going, so
+  /// it can't write over the user's choice.
+  void changeProfile(int id, Profile Function(Profile now) change) {
+    if (_readers[id] case final reader?) {
+      reader.profile = change(reader.profile);
+    }
+    _saveProfile(id, change(profile(id)));
+  }
+
+  /// Lets the model sort the card, or whatever part of it is still open.
+  Future<void> readCharacter(int id) async {
+    final model = connection;
+    if (model == null || isReading(id)) return;
+    final reader = _readers[id] = CardImporter(
+      card: card(id),
+      connection: model,
+      client: client,
+      profile: profile(id),
+    );
+    _readingProblems.remove(id);
+    notifyListeners();
+    try {
+      await reader.run(
+        onStep: () {
+          if (_readers[id] == reader) _saveProfile(id, reader.profile);
+        },
+      );
+    } on ModelException catch (error) {
+      if (_readers[id] == reader) _readingProblems[id] = error.message;
+    }
+    if (_readers[id] != reader) return;
+    _readers.remove(id);
+    if (!_closed) notifyListeners();
+  }
+
+  void stopReading(int id) {
+    _readers.remove(id)?.stop();
+    if (!_closed) notifyListeners();
+  }
 
   int addCharacter(CharacterCard card) {
     final id = store.addCharacter(card);
@@ -194,6 +263,7 @@ class AppModel extends ChangeNotifier {
   }
 
   void changeCharacter(int id, CharacterCard card) {
+    stopReading(id);
     store.changeCharacter(id, card);
     _cards.remove(id);
     _colors.remove(id);
@@ -201,6 +271,8 @@ class AppModel extends ChangeNotifier {
   }
 
   void deleteCharacter(int id) {
+    stopReading(id);
+    _profiles.remove(id);
     store.deleteCharacter(id);
     _cards.remove(id);
     _colors.remove(id);

@@ -38,6 +38,9 @@ class TestApp {
   final prompts = <String>[];
   List<String> words = ['*She nods.* ', 'Tea?'];
 
+  /// Answers some prompts differently. Null means [words].
+  String? Function(String prompt)? answer;
+
   Future<http.StreamedResponse> _answer(
     http.BaseRequest request,
     http.ByteStream body,
@@ -48,9 +51,11 @@ class TestApp {
         200,
       );
     }
-    prompts.add(await body.bytesToString());
+    final prompt = await body.bytesToString();
+    prompts.add(prompt);
+    final special = answer?.call(prompt);
     return http.StreamedResponse(() async* {
-      for (final word in words) {
+      for (final word in special == null ? words : [special]) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         yield utf8.encode(
           'data: ${jsonEncode({
