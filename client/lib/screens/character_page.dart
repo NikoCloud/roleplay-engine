@@ -7,6 +7,7 @@ import '../widgets/common.dart';
 import 'character_editor.dart';
 import 'chat_screen.dart';
 import 'personality_screen.dart';
+import 'saves_screen.dart';
 
 Future<void> openCharacter(BuildContext context, int id) => Navigator.push(
   context,
@@ -56,7 +57,7 @@ class CharacterPage extends StatelessWidget {
                     if (await confirmDelete(
                       context,
                       'Delete ${card.name}?',
-                      "Every chat with them goes too. This can't be undone.",
+                      "Every chat and save with them goes too. This can't be undone.",
                     )) {
                       page.pop();
                       app.deleteCharacter(id);
@@ -117,19 +118,11 @@ class CharacterPage extends StatelessWidget {
         for (final (index, opening) in card.greetings.indexed)
           (
             icon: Icons.play_arrow_outlined,
-            name: _short(fillNames(opening, card.name, app.persona.nameOr)),
+            name: shortLine(fillNames(opening, card.name, app.persona.nameOr)),
             action: () =>
                 openChat(context, app.startChat(id, opening: index), id),
           ),
       ]);
-
-  static String _short(String text) {
-    final line = text
-        .replaceAll('*', '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    return line.length > 160 ? '${line.substring(0, 159)}…' : line;
-  }
 
   String _known(AppModel app, CharacterCard card) {
     if (app.isReading(id)) return 'Reading the card';
@@ -160,9 +153,21 @@ class CharacterPage extends StatelessWidget {
           Text(facts.join(', '), style: quiet),
         ],
         const SizedBox(height: 20),
-        FilledButton(
-          onPressed: () => openChat(context, app.startChat(id), id),
-          child: const Text('Start a chat'),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: () => openChat(context, app.startChat(id), id),
+                child: const Text('Start a new chat'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: quiet.color),
+              onPressed: () => openSaves(context, id),
+              child: const Text('Load'),
+            ),
+          ],
         ),
         if (card.greetings.length > 1)
           TextButton(

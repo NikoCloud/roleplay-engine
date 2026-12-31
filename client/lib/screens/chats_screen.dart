@@ -172,8 +172,7 @@ class ChatsScreen extends StatelessWidget {
           if (await confirmDelete(
             context,
             'Delete this chat?',
-            "“${_titleOf(chat)}” can't be brought back, and later chats "
-                'forget what happened in it.',
+            "“${_titleOf(chat)}” can't be brought back. Your saves stay.",
           )) {
             app.deleteChat(chat.id);
           }

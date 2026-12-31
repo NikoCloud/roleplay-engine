@@ -218,16 +218,6 @@ class ReplyControls extends StatelessWidget {
         ),
         SwitchListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-          title: const Text('Remember earlier chats'),
-          subtitle: const Text(
-            'A new chat carries on from the last one with that character. '
-            'Each chat can change that in its own menu.',
-          ),
-          value: app.remembersEarlier,
-          onChanged: (value) => app.remembersEarlier = value,
-        ),
-        SwitchListTile(
-          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
           title: const Text('Read new cards right away'),
           subtitle: const Text(
             'The model sorts each imported card into a character sheet, in '

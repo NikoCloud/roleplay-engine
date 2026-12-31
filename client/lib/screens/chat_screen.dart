@@ -70,7 +70,6 @@ class _ChatState extends State<_Chat> {
     super.didChangeDependencies();
     _app = AppScope.of(context);
     if (_open != null) return;
-    _app.leaveNotes(widget.chatId);
     final chat = _open = ChatSession(
       store: _app.store,
       chatId: widget.chatId,
@@ -80,7 +79,6 @@ class _ChatState extends State<_Chat> {
       settings: () => _app.replies,
       profile: () => _app.profile(widget.characterId),
       keepsTrack: () => _app.keepsTrack,
-      remembersEarlier: () => _app.remembersEarlier,
       client: _app.client,
     );
     if (chat.messages.isNotEmpty) _lastOld = chat.messages.last.id;
@@ -151,11 +149,48 @@ class _ChatState extends State<_Chat> {
         },
       ),
       (
+        icon: Icons.bookmark_add_outlined,
+        name: 'Save here',
+        action: () => _save(upTo: message.id),
+      ),
+      (
         icon: Icons.delete_outline,
         name: 'Delete',
         action: () => _chat.delete(message),
       ),
     ]);
+  }
+
+  /// Saves without asking anything. The name can come later.
+  void _save({int? upTo}) {
+    final id = _app.saveChat(widget.chatId, upTo: upTo);
+    String name() => _app.store
+        .saves(widget.characterId)
+        .firstWhere((save) => save.id == id)
+        .name;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          persist: false,
+          // Above the text box, which stays usable.
+          margin: const EdgeInsets.fromLTRB(16, 0, 16, 140),
+          content: Text('Saved as “${name()}”'),
+          action: SnackBarAction(
+            label: 'Rename',
+            onPressed: () async {
+              if (!mounted) return;
+              final text = await askForText(
+                context,
+                title: 'Name this save',
+                value: name(),
+              );
+              if (text != null && text.isNotEmpty) _app.renameSave(id, text);
+            },
+          ),
+        ),
+      );
   }
 
   void _tools() {
@@ -342,6 +377,11 @@ class _ChatState extends State<_Chat> {
             tooltip: 'Undo the last change',
             icon: const Icon(Icons.undo),
             onPressed: _chat.canUndo ? _chat.undo : null,
+          ),
+          IconButton(
+            tooltip: 'Save',
+            icon: const Icon(Icons.bookmark_add_outlined),
+            onPressed: _working || _chat.messages.isEmpty ? null : _save,
           ),
           Builder(
             builder: (context) => IconButton(
@@ -724,12 +764,10 @@ class _ChatPanel extends StatelessWidget {
 
   String _remembers(AppModel app) {
     final here = chat.moments.length;
-    final before = app.remembersEarlier
-        ? earlierMoments(app.store, chat.chatId).length
-        : 0;
+    final before = chat.brought.length;
     return here + before == 0
         ? 'Nothing yet'
-        : '$here from this chat, $before from earlier ones';
+        : '$here from this chat, $before from a save';
   }
 
   @override

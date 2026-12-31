@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:engine/engine.dart';
 import 'package:file_selector/file_selector.dart';
@@ -9,6 +10,7 @@ import '../starters.dart';
 import '../widgets/common.dart';
 import 'character_editor.dart';
 import 'character_page.dart';
+import 'saves_screen.dart';
 
 class CharactersScreen extends StatefulWidget {
   const CharactersScreen({super.key});
@@ -28,9 +30,14 @@ class _CharactersScreenState extends State<CharactersScreen> {
       files = await openFiles(
         acceptedTypeGroups: const [
           XTypeGroup(
-            label: 'Character cards',
-            extensions: ['png', 'json'],
-            mimeTypes: ['image/png', 'application/json'],
+            label: 'Character cards and saves',
+            extensions: ['png', 'json', 'jsonl', 'zip'],
+            mimeTypes: [
+              'image/png',
+              'application/json',
+              'application/zip',
+              'application/octet-stream',
+            ],
           ),
         ],
       );
@@ -42,15 +49,19 @@ class _CharactersScreenState extends State<CharactersScreen> {
     }
     final problems = <String>[];
     final added = <int>[];
+    final saves = <({String name, Uint8List bytes})>[];
     for (final file in files) {
       String? problem;
       try {
         if (await file.length() > 40 * 1024 * 1024) {
           problem = 'That file is too big to be a character card.';
         } else {
-          added.add(
-            app.addCharacter(CharacterCard.fromBytes(await file.readAsBytes())),
-          );
+          final bytes = await file.readAsBytes();
+          if (SaveExport.isSave(bytes)) {
+            saves.add((name: file.name, bytes: bytes));
+          } else {
+            added.add(app.addCharacter(CharacterCard.fromBytes(bytes)));
+          }
         }
       } on CardException catch (error) {
         problem = error.message;
@@ -62,6 +73,14 @@ class _CharactersScreenState extends State<CharactersScreen> {
       }
     }
     unawaited(app.readNewCards(added));
+    if (saves.isNotEmpty && mounted) {
+      try {
+        final who = await takeSaves(context, saves);
+        if (who != null && mounted) unawaited(openSaves(context, who));
+      } on SaveException catch (error) {
+        problems.add(error.message);
+      }
+    }
     if (problems.isNotEmpty) {
       messenger.showSnackBar(
         SnackBar(

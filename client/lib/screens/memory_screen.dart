@@ -13,14 +13,7 @@ Future<void> openMemory(BuildContext context, int chatId, int characterId) =>
       ),
     );
 
-/// A chat's name, or how it ended when it has none.
-String chatLabel(ChatInfo chat) => chat.title.isNotEmpty
-    ? chat.title
-    : chat.preview.isEmpty
-    ? 'Untitled chat'
-    : '“${chat.preview.replaceAll('*', '').replaceAll(RegExp(r'\s+'), ' ').trim()}”';
-
-/// What the character remembers in one chat, from this one and those before.
+/// What the character remembers in one chat, from it and from a save.
 class MemoryScreen extends StatelessWidget {
   const MemoryScreen({
     required this.chatId,
@@ -35,11 +28,17 @@ class MemoryScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
     final card = app.card(characterId);
-    final chats = {
-      for (final chat in app.store.chats())
-        if (chat.characterId == characterId) chat.id: chat,
-    };
-    final earlier = app.store.earlierChats(chatId);
+    final all = app.store.moments(chatId);
+    final here = [
+      for (final moment in momentsIn(app.store.messages(chatId), all))
+        if (moment.origin == null) moment,
+    ];
+    final brought = <String, List<Moment>>{};
+    for (final moment in all) {
+      if (moment.origin case final origin?) {
+        (brought[origin] ??= []).add(moment);
+      }
+    }
     return Theme(
       data: chatTheme(app.colorsOf(characterId)),
       child: Builder(
@@ -52,31 +51,24 @@ class MemoryScreen extends StatelessWidget {
                 child: ListView(
                   padding: const EdgeInsets.only(bottom: 32),
                   children: [
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
+                    ..._part(context, app, 'This chat', here),
+                    for (final MapEntry(key: origin, value: moments)
+                        in brought.entries)
+                      ..._part(context, app, origin, moments, origin: origin),
+                    if (brought.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 32, 20, 0),
+                        child: Text(
+                          'To bring memories from another story, load a save '
+                          'and use it in another scenario.',
+                          style: TextStyle(
+                            height: 1.5,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
                       ),
-                      leading: const Icon(Icons.history),
-                      title: const Text('Carries on from'),
-                      subtitle: Text(
-                        !app.remembersEarlier
-                            ? 'Nothing, because remembering earlier chats is '
-                                  'off in Settings'
-                            : earlier.isEmpty
-                            ? 'Nothing, this is a fresh start'
-                            : chatLabel(chats[earlier.first]!),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: app.remembersEarlier
-                          ? () => _choose(context, app, chats)
-                          : null,
-                    ),
-                    ..._from(context, app, chatId, 'This chat'),
-                    if (app.remembersEarlier)
-                      for (final id in earlier)
-                        ..._from(context, app, id, chatLabel(chats[id]!)),
                   ],
                 ),
               ),
@@ -87,39 +79,13 @@ class MemoryScreen extends StatelessWidget {
     );
   }
 
-  void _choose(BuildContext context, AppModel app, Map<int, ChatInfo> chats) {
-    final now = app.store.earlierChats(chatId).firstOrNull;
-    IconData mark(int? id) =>
-        id == now ? Icons.radio_button_checked : Icons.radio_button_off;
-    showChoices(context, [
-      for (final chat in chats.values)
-        // A chat can't come before itself.
-        if (chat.id != chatId &&
-            !app.store.earlierChats(chat.id).contains(chatId))
-          (
-            icon: mark(chat.id),
-            name: chatLabel(chat),
-            action: () => app.setRemembered(chatId, chat.id),
-          ),
-      (
-        icon: mark(null),
-        name: 'Nothing, a fresh start',
-        action: () => app.setRemembered(chatId, null),
-      ),
-    ]);
-  }
-
-  List<Widget> _from(
+  List<Widget> _part(
     BuildContext context,
     AppModel app,
-    int chat,
     String title,
-  ) {
-    final moments = momentsIn(
-      app.store.messages(chat),
-      app.store.moments(chat),
-    );
-
+    List<Moment> moments, {
+    String? origin,
+  }) {
     /// Changes a moment, adds one, or removes it when left empty.
     Future<void> edit(Moment? old) async {
       final text = await askForText(
@@ -132,7 +98,7 @@ class MemoryScreen extends StatelessWidget {
         lines: 3,
       );
       if (text == null || text == old?.text) return;
-      app.changeMoment(chat, old, text);
+      app.changeMoment(chatId, old, text, origin: origin);
     }
 
     return [

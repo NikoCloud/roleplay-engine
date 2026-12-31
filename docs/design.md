@@ -345,13 +345,21 @@ The model says what happened and roughly how long it took. Code writes the times
 
 ### Sessions and checkpoints
 
-Each session is self-contained and ends in a checkpoint: the clock, places, items, memories and feelings at that moment. A new session can start from any checkpoint, so one story can continue or branch.
+Each session is self-contained. A checkpoint holds the clock, places, items, memories and feelings at that moment. A new session can start from any checkpoint, so one story can continue or branch.
 
-**Memory between sessions.** Cards often have several openings, such as just met, old friends and living together. A new session remembers the last one played with that card, without asking. A menu in the chat can pick another session or a fresh start, and can change or remove anything remembered.
+**Memory between sessions.** Nothing carries over by itself. The user saves a point in a chat, and a save never changes, whatever is done with it later. There are no automatic saves: the chat itself already is one.
 
+- Loading a save carries on that conversation in a new copy. Using it in another scenario starts a new chat, where the save becomes what the character remembers.
 - The opening decides how things are now: place, clothes and relationship. Memory only adds the past.
 - Each remembered moment belongs to the reply it came from, so undoing the reply forgets it.
 - When a chat no longer fits in what the model can read, the moments from the part left out are sent instead.
+
+**Save files.** An exported save is two files with the same name, together in one zip:
+
+- `.jsonl`: the conversation as a plain SillyTavern chat. It has no thoughts and nothing of ours, so other apps can open it.
+- `.json`: our layer, with the card without its pictures, the character sheet, memories, jobs and private thoughts.
+
+Every save has an id, the SHA-256 of what's in it apart from its name. The first 16 digits end the file name, so files from different devices don't collide, and the same save opened twice stays one. Our layer also holds the full id and the hash of its conversation, so the two find each other after being renamed or mixed up with others. If another app changed the conversation, the id in the name still pairs them, and whatever belonged to a changed message stops counting. The hashes tell saves apart. They don't prove who made a file, so a file is always read as if it could be wrong.
 
 ### Edge cases to solve
 

@@ -120,6 +120,12 @@ class ArtCard extends StatelessWidget {
   );
 }
 
+/// The start of a text on one line.
+String shortLine(String text) {
+  final line = text.replaceAll('*', '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  return line.length > 160 ? '${line.substring(0, 159)}…' : line;
+}
+
 /// The large heading at the top of each main screen.
 class ScreenTitle extends StatelessWidget {
   const ScreenTitle(this.text, {this.actions = const [], super.key});
@@ -215,6 +221,7 @@ Future<bool> confirmDelete(
   String title,
   String text, {
   String action = 'Delete',
+  String back = 'Keep',
 }) async =>
     await showDialog<bool>(
       context: context,
@@ -224,7 +231,7 @@ Future<bool> confirmDelete(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep'),
+            child: Text(back),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),

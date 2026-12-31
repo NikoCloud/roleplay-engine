@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:engine/engine.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -142,15 +142,6 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Whether characters take what happened along to later chats.
-  late bool _remembersEarlier = store.setting('remembers_earlier') != 'no';
-  bool get remembersEarlier => _remembersEarlier;
-  set remembersEarlier(bool value) {
-    _remembersEarlier = value;
-    store.setSetting('remembers_earlier', value ? 'yes' : 'no');
-    notifyListeners();
-  }
-
   /// Whether new cards are read right away. Until the user decides, that's
   /// only for the user's own model, because a service may charge for it.
   bool get readsNewCards => switch (store.setting('reads_new_cards')) {
@@ -214,7 +205,7 @@ class AppModel extends ChangeNotifier {
   void dispose() {
     _closed = true;
     for (final chat in [..._finishing.keys]) {
-      leaveNotes(chat);
+      _stopFinishing(chat);
     }
     for (final id in [..._readers.keys]) {
       stopReading(id);
@@ -292,10 +283,32 @@ class AppModel extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
+  /// Adds a character, or gives the picture to one who came without it in a
+  /// save file.
   int addCharacter(CharacterCard card) {
+    if (card.art != null) {
+      final id = _same(card);
+      if (id != null && this.card(id).art == null) {
+        changeCharacter(id, card);
+        return id;
+      }
+    }
     final id = store.addCharacter(card);
     notifyListeners();
     return id;
+  }
+
+  /// Someone here with the same card, whatever their picture.
+  int? _same(CharacterCard card) {
+    for (final info in store.characters()) {
+      if (info.name != card.name) continue;
+      final other = this.card(info.id);
+      if (other.story == card.story &&
+          listEquals(other.greetings, card.greetings)) {
+        return info.id;
+      }
+    }
+    return null;
   }
 
   void changeCharacter(int id, CharacterCard card) {
@@ -308,7 +321,7 @@ class AppModel extends ChangeNotifier {
 
   void deleteCharacter(int id) {
     for (final chat in store.chats()) {
-      if (chat.characterId == id) leaveNotes(chat.id);
+      if (chat.characterId == id) _stopFinishing(chat.id);
     }
     stopReading(id);
     _profiles.remove(id);
@@ -318,52 +331,121 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Starts a chat that remembers the one played last.
-  int startChat(int characterId, {int opening = 0}) {
-    final last = store.lastPlayed(characterId);
+  /// Starts a new scenario. The character remembers what happened in the save
+  /// it comes [from], if there is one.
+  int startChat(int characterId, {int opening = 0, int? from}) {
+    final save = from == null ? null : store.saveFile(from);
     final id = store.startChat(
       characterId,
       greetings: card(characterId).greetings,
       opening: opening,
-      remembers: last,
+      brought: save?.remembered ?? const [],
     );
-    if (last != null) unawaited(_finishNotes(last, characterId));
+    if (save != null) unawaited(_finishNotes(id, save));
     notifyListeners();
     return id;
   }
 
-  /// Notes for a chat that was left before they were done, by chat.
-  final _finishing = <int, ChatSession>{};
-
-  /// The end of a chat matters most to the next one, so it isn't skipped.
-  Future<void> _finishNotes(int chatId, int characterId) async {
-    if (_finishing.containsKey(chatId)) return;
-    final chat = _finishing[chatId] = ChatSession(
-      store: store,
-      chatId: chatId,
-      card: card(characterId),
-      connection: () => connection,
-      persona: () => persona,
-      profile: () => profile(characterId),
-      keepsTrack: () => keepsTrack,
-      client: client,
-    );
-    await chat.finishNotes();
-    if (_finishing[chatId] == chat) leaveNotes(chatId);
+  /// A new chat from where a save left off. The save itself never changes.
+  int carryOnFrom(int characterId, int save) {
+    final id = store.startFromSave(characterId, store.saveFile(save));
+    notifyListeners();
+    return id;
   }
 
-  /// Stops them, because the chat is being opened or deleted.
-  void leaveNotes(int chatId) => _finishing.remove(chatId)?.close();
+  /// Notes for saves made before the last reply was looked at, by the chat
+  /// that needs them.
+  final _finishing = <int, ChatSession>{};
 
-  void setRemembered(int chatId, int? earlier) {
-    store.setRemembered(chatId, earlier);
+  /// The end of a story matters most in the next one, so it isn't skipped.
+  Future<void> _finishNotes(int chatId, SaveFile save) async {
+    if (!keepsTrack || !save.messages.any((message) => message.fromUser)) {
+      return;
+    }
+    // Played on a copy that's never kept.
+    final aside = StoryStore.inMemory();
+    final character = aside.addCharacter(save.card!);
+    final chat = _finishing[chatId] = ChatSession(
+      store: aside,
+      chatId: aside.startFromSave(character, save),
+      card: save.card!,
+      connection: () => connection,
+      persona: () => persona,
+      profile: () => save.sheet,
+      keepsTrack: () => true,
+      client: client,
+    );
+    final known = {for (final moment in chat.moments) moment.text};
+    await chat.finishNotes();
+    if (_finishing[chatId] == chat) {
+      _stopFinishing(chatId);
+      for (final moment in chat.moments) {
+        if (known.contains(moment.text)) continue;
+        store.addMoment(chatId, moment.text, origin: save.name);
+      }
+      notifyListeners();
+    }
+    aside.close();
+  }
+
+  void _stopFinishing(int chatId) => _finishing.remove(chatId)?.close();
+
+  // Saves.
+
+  /// Saves a chat as it is, or as it was at the message [upTo].
+  int saveChat(int chatId, {int? upTo}) {
+    final id = store.addSave(chatId, upTo: upTo);
+    notifyListeners();
+    return id;
+  }
+
+  void renameSave(int id, String name) {
+    store.renameSave(id, name);
     notifyListeners();
   }
 
+  void deleteSave(int id) {
+    store.deleteSave(id);
+    notifyListeners();
+  }
+
+  /// Who a save from a file belongs to, or null when that isn't clear. Someone
+  /// it was opened [near] comes first.
+  int? characterFor(SaveFile save, {int? near}) {
+    if (save.card case final card?) return _same(card);
+    final name = save.characterName?.toLowerCase();
+    final named = [
+      for (final info in store.characters())
+        if (info.name.toLowerCase() == name) info.id,
+    ];
+    return named.contains(near) ? near : named.singleOrNull;
+  }
+
+  /// Puts a save from a file with its character, who is added when they're
+  /// not here yet. Returns who that is.
+  int takeSave(SaveFile save, int? characterId) {
+    final who = characterId == null ? save.card! : card(characterId);
+    if ((who.ageStatus.locked || (save.card?.ageStatus.locked ?? false)) &&
+        save.breaksLockOf(who)) {
+      throw SaveException(
+        "“${save.name}” can't be opened. It has romantic or sexual content, "
+        "and the card doesn't clearly say ${who.name} is an adult.",
+      );
+    }
+    final id = characterId ?? store.addCharacter(who);
+    // A locked character's sheet is worked out here, never taken from a file.
+    if (characterId == null && !who.ageStatus.locked) {
+      store.setProfile(id, save.sheet);
+    }
+    store.putSave(id, save);
+    notifyListeners();
+    return id;
+  }
+
   /// Changes [old], adds a moment, or removes it when [text] is empty.
-  void changeMoment(int chatId, Moment? old, String text) {
+  void changeMoment(int chatId, Moment? old, String text, {String? origin}) {
     if (old == null) {
-      if (text.isNotEmpty) store.addMoment(chatId, text);
+      if (text.isNotEmpty) store.addMoment(chatId, text, origin: origin);
     } else if (text.isEmpty) {
       store.deleteMoment(old.id);
     } else {
@@ -373,7 +455,7 @@ class AppModel extends ChangeNotifier {
   }
 
   void deleteChat(int id) {
-    leaveNotes(id);
+    _stopFinishing(id);
     store.deleteChat(id);
     notifyListeners();
   }
