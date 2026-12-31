@@ -1,6 +1,7 @@
 import 'card.dart';
 import 'facts.dart';
 import 'records.dart';
+import 'text_kinds.dart';
 
 enum TraitLevel { low, medium, high }
 
@@ -193,8 +194,19 @@ class TraitReading {
 
 /// What was worked out about a character. It's kept apart from the card, which
 /// never changes because of it.
+/// An opening of the card, written the way every chat is.
+class SortedOpening {
+  const SortedOpening(this.text, {this.own = false});
+
+  final String text;
+
+  /// Whether the user changed it, so it's never sorted again.
+  final bool own;
+}
+
 class Profile {
   const Profile({
+    this.openings = const {},
     this.readings = const {},
     this.records = const {},
     this.asked = const {},
@@ -214,13 +226,34 @@ class Profile {
   /// Openings are often scenarios of their own, years apart.
   final Map<int, Facts> starts;
 
+  /// Openings sorted into speech, actions, thoughts and directions. The card
+  /// itself stays as it is.
+  final Map<int, SortedOpening> openings;
+
+  /// The openings to start chats with. Until the model has sorted one, its
+  /// own marks decide, if they're clear. A sorted one only counts while it has
+  /// exactly the card's words, wherever it came from.
+  List<String> greetingsOf(CharacterCard card) => [
+    for (final (index, text) in card.greetings.indexed)
+      switch (openings[index]?.text) {
+        final sorted? when wordsOf(sorted) == wordsOf(text) => sorted,
+        _ => sortedByMarks(text) ?? text,
+      },
+  ];
+
+  /// How many openings are sorted right away.
+  static int sortedOf(CharacterCard card) => card.greetings.length.clamp(0, 12);
+
   /// Openings that get facts of their own. A few cards have dozens.
   static int openingsOf(CharacterCard card) =>
       card.greetings.length.clamp(1, 12);
 
   /// How many questions the importer asks about [card] in all.
   static int questionsFor(CharacterCard card) =>
-      sheetSections.length + traitsFor(card).length + openingsOf(card);
+      sheetSections.length +
+      traitsFor(card).length +
+      openingsOf(card) +
+      sortedOf(card);
 
   /// How many of them are still open.
   int leftFor(CharacterCard card) =>
@@ -229,6 +262,8 @@ class Profile {
       [
         for (var at = 0; at < openingsOf(card); at++)
           if (!starts.containsKey(at)) at,
+        for (var at = 0; at < sortedOf(card); at++)
+          if (!openings.containsKey(at)) at,
       ].length;
 
   /// Whether the records can stand in for the card's own text.
@@ -241,7 +276,9 @@ class Profile {
     Map<String, List<CardRecord>>? records,
     Set<String>? asked,
     Map<int, Facts>? starts,
+    Map<int, SortedOpening>? openings,
   }) => Profile(
+    openings: openings ?? this.openings,
     readings: readings ?? this.readings,
     records: records ?? this.records,
     asked: asked ?? this.asked,
@@ -266,12 +303,19 @@ class Profile {
   Profile withStart(int opening, Facts facts) =>
       _copy(starts: {...starts, opening: facts});
 
+  Profile withOpening(int at, SortedOpening opening) =>
+      _copy(openings: {...openings, at: opening});
+
   /// The same after the card's openings changed from [before] to [after]. What
   /// is known about an opening stays with its text.
   Profile withOpenings(List<String> before, List<String> after) => _copy(
     starts: {
       for (final (index, opening) in after.indexed)
         index: ?starts[before.indexOf(opening)],
+    },
+    openings: {
+      for (final (index, opening) in after.indexed)
+        index: ?openings[before.indexOf(opening)],
     },
   );
 
@@ -288,6 +332,10 @@ class Profile {
             if (record.own) record,
         ],
     },
+    openings: {
+      for (final MapEntry(:key, :value) in openings.entries)
+        if (value.own) key: value,
+    },
   );
 
   Map<String, Object?> toJson() => {
@@ -298,9 +346,19 @@ class Profile {
     ),
     'asked': [...asked],
     'starts': starts.map((key, value) => MapEntry('$key', value)),
+    'openings': {
+      for (final MapEntry(:key, :value) in openings.entries)
+        '$key': {'text': value.text, if (value.own) 'own': true},
+    },
   };
 
   static Profile fromJson(Map<String, Object?> json) => Profile(
+    openings: {
+      if (json['openings'] case final Map<String, Object?> openings)
+        for (final MapEntry(:key, :value) in openings.entries)
+          if (value case {'text': final String text})
+            int.parse(key): SortedOpening(text, own: value['own'] == true),
+    },
     readings: {
       if (json['readings'] case final Map<String, Object?> readings)
         for (final MapEntry(:key, :value) in readings.entries)

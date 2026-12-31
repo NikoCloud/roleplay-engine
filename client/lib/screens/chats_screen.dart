@@ -177,11 +177,9 @@ class _ChatsScreenState extends State<ChatsScreen> {
   static String _titleOf(ChatInfo chat) =>
       chat.title.isEmpty ? chat.name : chat.title;
 
-  static String _previewOf(AppModel app, ChatInfo chat) => fillNames(
-    chat.preview,
-    chat.name,
-    app.persona.nameOr,
-  ).replaceAll('*', '').replaceAll(RegExp(r'\s+'), ' ');
+  static String _previewOf(AppModel app, ChatInfo chat) => withoutMarks(
+    fillNames(chat.preview, chat.name, app.persona.nameOr),
+  ).replaceAll(RegExp(r'\s+'), ' ');
 
   void _options(BuildContext context, ChatInfo chat) {
     final app = AppScope.of(context);

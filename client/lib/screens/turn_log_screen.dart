@@ -112,7 +112,7 @@ class _Job extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 4),
             child: Text(
-              about.replaceAll('*', '').replaceAll('\n', ' '),
+              withoutMarks(about).replaceAll('\n', ' '),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontFamily: storyFont, fontSize: 16),

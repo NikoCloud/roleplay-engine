@@ -5,6 +5,7 @@ import '../app_model.dart';
 import '../look.dart';
 import '../widgets/common.dart';
 import 'connect_screen.dart';
+import 'opening_screen.dart';
 
 Future<void> openPersonality(BuildContext context, int id) => Navigator.push(
   context,
@@ -37,6 +38,30 @@ class PersonalityScreen extends StatelessWidget {
                     _reader(context, app, card, profile),
                     for (final section in sheetSections)
                       ..._section(context, app, card, profile, section),
+                    if (card.greetings.isNotEmpty) ...[
+                      const _Heading('Openings'),
+                      for (final (index, text)
+                          in profile.greetingsOf(card).indexed)
+                        ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                          ),
+                          title: Text(
+                            shortLine(
+                              fillNames(text, card.name, app.persona.nameOr),
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(switch (profile.openings[index]) {
+                            null => 'As the card has it',
+                            SortedOpening(own: true) => 'Sorted by you',
+                            _ => 'Sorted into speech, actions and more',
+                          }),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => openOpening(context, id, index),
+                        ),
+                    ],
                     const _Heading('Personality'),
                     for (final trait in traitsFor(card))
                       _trait(context, app, trait, profile.readings[trait.id]),

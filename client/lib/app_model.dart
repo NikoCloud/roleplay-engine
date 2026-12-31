@@ -598,8 +598,10 @@ class AppModel extends ChangeNotifier {
   String? readingProblem(int id) => _readingProblems[id];
 
   void _saveProfile(int id, Profile profile) {
+    final sorted = !identical(_profiles[id]?.openings, profile.openings);
     _profiles[id] = profile;
     store.setProfile(id, profile);
+    if (sorted) store.sortOpenings(id, profile.greetingsOf(card(id)));
     notifyListeners();
   }
 
@@ -613,7 +615,8 @@ class AppModel extends ChangeNotifier {
   }
 
   /// Lets the model sort the card, or whatever part of it is still open.
-  Future<void> readCharacter(int id) async {
+  /// With an [opening], only the openings are sorted, that one first.
+  Future<void> readCharacter(int id, {int? opening}) async {
     final model = connection;
     if (model == null || isReading(id)) return;
     final reader = _readers[id] = CardImporter(
@@ -626,6 +629,8 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
     try {
       await reader.run(
+        onlyOpenings: opening != null,
+        firstOpening: opening ?? 0,
         onStep: () {
           if (_readers[id] == reader) _saveProfile(id, reader.profile);
         },
@@ -636,6 +641,19 @@ class AppModel extends ChangeNotifier {
     if (_readers[id] != reader) return;
     _readers.remove(id);
     if (!_closed) notifyListeners();
+  }
+
+  /// Sorts the openings of a card from before that was done, or that changed,
+  /// once someone starts a chat with it. The chat gets it as soon as it's
+  /// ready, unless the user was faster.
+  void _sortFor(int id, int opening) {
+    if (!readsNewCards ||
+        isReading(id) ||
+        opening >= card(id).greetings.length ||
+        profile(id).openings.containsKey(opening)) {
+      return;
+    }
+    unawaited(readCharacter(id, opening: opening));
   }
 
   /// Reads cards that just came in, one after another.
@@ -712,18 +730,22 @@ class AppModel extends ChangeNotifier {
     final save = from == null ? null : store.saveFile(from);
     final id = store.startChat(
       characterId,
-      greetings: card(characterId).greetings,
+      greetings: profile(characterId).greetingsOf(card(characterId)),
       opening: opening,
       brought: save?.remembered ?? const [],
     );
     if (save != null) unawaited(_finishNotes(id, save));
+    _sortFor(characterId, opening);
     notifyListeners();
     return id;
   }
 
   /// The same story from its beginning. The old chat stays.
   int startOver(int chatId, int characterId) {
-    final id = store.startOver(chatId, greetings: card(characterId).greetings);
+    final id = store.startOver(
+      chatId,
+      greetings: profile(characterId).greetingsOf(card(characterId)),
+    );
     notifyListeners();
     return id;
   }

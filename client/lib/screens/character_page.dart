@@ -185,7 +185,7 @@ class CharacterPage extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
             subtitle: Text(
-              chat.preview.replaceAll('*', '').replaceAll('\n', ' '),
+              withoutMarks(chat.preview).replaceAll('\n', ' '),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

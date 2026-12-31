@@ -99,6 +99,15 @@ class KindController extends TextEditingController {
     notifyListeners();
   }
 
+  /// Everything as it is, line breaks included.
+  List<(PartKind, String)> get runs => _runs;
+  set runs(List<(PartKind, String)> value) {
+    _kinds = [
+      for (final (kind, text) in value) ...List.filled(text.length, kind),
+    ];
+    super.value = TextEditingValue(text: value.map((run) => run.$2).join());
+  }
+
   List<(PartKind, String)> get _runs {
     final runs = <(PartKind, String)>[];
     var start = 0;

@@ -257,7 +257,7 @@ A theme sets how each of the four parts looks: font style, color, or almost noth
 Roleplayers mark text in different ways: asterisks for actions or for thoughts, double parentheses for thoughts, plain text for speech or for actions. Today the model has to guess, and the card’s first message often sets the pattern for the whole chat.
 
 - **The meaning is saved, and the look is personal.** Two people can see the same thought in different styles, and the model still gets a thought.
-- **The importer works out the card’s own convention** and splits its first message and example messages into the four parts. If it isn’t sure, it shows the colored result and asks.
+- **The importer works out the card’s own convention** and splits its first message and example messages into the four parts. It always decides by itself, and the character sheet shows the colored result, where the user can change it. The card stays as it is.
 - **After that, the card’s symbols are gone**, so they can’t set the pattern for the chat.
 
 ### It works both ways

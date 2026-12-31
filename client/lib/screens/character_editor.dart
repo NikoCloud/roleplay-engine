@@ -269,7 +269,9 @@ class _CharacterEditorState extends State<CharacterEditor> {
                     _box(
                       'Their first message',
                       _first,
-                      help: 'Put actions between *asterisks*.',
+                      help:
+                          'Write it any way you like. Your model sorts it into '
+                          'speech, actions and thoughts.',
                     ),
                     _box('Examples of how they talk', _examples),
                     ExpansionTile(

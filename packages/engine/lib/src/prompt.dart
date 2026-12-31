@@ -13,6 +13,7 @@ import 'moments.dart';
 import 'preset.dart';
 import 'records.dart';
 import 'story_store.dart';
+import 'text_kinds.dart';
 import 'text_rule.dart';
 import 'traits.dart';
 
@@ -59,6 +60,7 @@ List<PromptMessage> buildPrompt({
         '${card.name} says and does. Never speak or act for $you.',
     'Text between *asterisks* is an action. Text in [Scene: ...] guides the '
         'story. Nobody says or hears it, so follow it without mentioning it.',
+    howToWrite(card.name),
     if (presetText(preset?.instructions ?? '', locked: isLocked) case final how
         when how.isNotEmpty)
       '# How to write\n$how',
@@ -214,15 +216,19 @@ String noticedText(Message message) => message.fromUser
       ].where((text) => text.isNotEmpty).join(' ')
     : message.reply;
 
-/// Splits *actions* from speech in text a model wrote for the user.
+/// Sorts text a model wrote for the user into parts.
 List<MessagePart> partsFromText(String text) => [
-  for (final (index, piece) in text.split('*').indexed)
+  for (final (kind, piece) in kindsIn(text))
     if (piece.trim().isNotEmpty)
       MessagePart(
-        index.isOdd ? PartKind.action : PartKind.speech,
-        piece.trim(),
+        kind,
+        kind == PartKind.speech ? _unquoted(piece.trim()) : piece.trim(),
       ),
 ];
+
+/// Speech is a kind of its own here, so it needs no quotes around it.
+String _unquoted(String text) =>
+    RegExp('^["“]([^"“”]+)["”]\$').firstMatch(text)?.group(1) ?? text;
 
 /// Whether the character can notice anything in [parts].
 bool reachesCharacter(List<MessagePart> parts) => _userText(parts).isNotEmpty;

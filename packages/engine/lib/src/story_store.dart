@@ -12,6 +12,7 @@ import 'macros.dart';
 import 'message_part.dart';
 import 'moments.dart';
 import 'save_file.dart';
+import 'text_kinds.dart';
 import 'traits.dart';
 
 /// A backup that can't be used, with a reason a person can read.
@@ -811,6 +812,49 @@ class StoryStore {
       again,
     ]);
     return again;
+  }
+
+  /// Puts sorted openings into the chats where nothing was said yet.
+  void sortOpenings(int characterId, List<String> sorted) {
+    final byWords = {for (final text in sorted) wordsOf(text): text};
+    String? better(String? body) {
+      if (body == null) return null;
+      final old = Message._load(0, body);
+      return old.fromUser
+          ? body
+          : Message.character([
+              for (final version in old.versions)
+                byWords[wordsOf(version)] ?? version,
+            ], active: old.active)._body;
+    }
+
+    _together(() {
+      for (final row in _db.select(
+        'SELECT id, chat_id, body FROM messages WHERE chat_id IN '
+        '(SELECT id FROM chats WHERE character_id = ?) '
+        'GROUP BY chat_id HAVING count(*) = 1',
+        [characterId],
+      )) {
+        final body = better(row['body'] as String);
+        if (body == row['body']) continue;
+        _db.execute('UPDATE messages SET body = ? WHERE id = ?', [
+          body,
+          row['id'],
+        ]);
+        // Undoing a look at another opening shouldn't bring the old text.
+        for (final change in _db.select(
+          'SELECT id, before, after FROM changes '
+          'WHERE chat_id = ? AND message_id = ?',
+          [row['chat_id'], row['id']],
+        )) {
+          _db.execute('UPDATE changes SET before = ?, after = ? WHERE id = ?', [
+            better(change['before'] as String?),
+            better(change['after'] as String?),
+            change['id'],
+          ]);
+        }
+      }
+    });
   }
 
   /// Copies a chat, or only the part up to the message [upTo].

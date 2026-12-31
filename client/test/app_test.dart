@@ -347,6 +347,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'a chat starts from the sorted opening, and the user can fix it',
+    (tester) async {
+      final app = TestApp();
+      await app.connect();
+      app.model.readsNewCards = true;
+      app.answer = (_) => '{"1": "direction", "2": "speech"}';
+      final id = app.model.addCharacter(
+        CharacterCard.fromJson(
+          '{"data": {"name": "Ona", "description": "Age: 30.", '
+          '"first_mes": "It rains. Come in!"}}',
+        ),
+      );
+      final chat = app.model.startChat(id);
+      for (var i = 0; i < 100 && app.model.isReading(id); i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      String first() => app.model.store.messages(chat).single.reply;
+      expect(first(), '[Scene: It rains.] "Come in!"');
+      expect(app.model.card(id).greetings.single, 'It rains. Come in!');
+
+      await app.open(tester, phone);
+      await tester.tap(find.text('Characters'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Ona'));
+      await tester.pumpAndSettle();
+      for (final name in ['Character sheet', 'It rains. "Come in!"']) {
+        await tester.scrollUntilVisible(
+          find.text(name),
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(name));
+        await tester.pumpAndSettle();
+      }
+      final box = tester.widget<TextField>(find.byType(TextField)).controller!;
+      expect(box.text, 'It rains. "Come in!"');
+      box.selection = const TextSelection(baseOffset: 0, extentOffset: 9);
+      await tester.tap(find.text('Action'));
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(first(), '*It rains.* "Come in!"');
+      expect(find.text('Sorted by you'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('reading a card fills the sheet, and the user can change it', (
     tester,
   ) async {

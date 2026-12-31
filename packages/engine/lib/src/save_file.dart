@@ -10,6 +10,7 @@ import 'facts.dart';
 import 'moments.dart';
 import 'story_store.dart';
 import 'traits.dart';
+import 'text_kinds.dart';
 
 class SaveException implements Exception {
   const SaveException(this.message);
@@ -167,13 +168,13 @@ class SaveFile {
   /// Whether it holds something that can't happen with a locked [character].
   /// The card's own openings don't count, because the lock allows for them.
   bool breaksLockOf(CharacterCard character) {
-    final openings = {...character.greetings};
+    final openings = {...character.greetings.map(wordsOf)};
     return [
           note,
           for (final message in messages) ...[
             for (final part in message.parts) part.text,
             for (final version in message.versions)
-              if (!openings.contains(version)) version,
+              if (!openings.contains(wordsOf(version))) version,
           ],
           for (final job in jobs) ...job.changes.values,
           for (final moment in moments) moment.text,

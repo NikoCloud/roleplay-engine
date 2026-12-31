@@ -84,7 +84,9 @@ class _ChatState extends State<_Chat> {
     _app = AppScope.of(context);
     if (_open case final chat?) {
       // It may have been changed from here.
-      chat.card = _app.card(widget.characterId);
+      chat
+        ..card = _app.card(widget.characterId)
+        ..refreshOpening();
       return;
     }
     final chat = _open = ChatSession(
@@ -1025,18 +1027,14 @@ class _Reply extends StatelessWidget {
         ),
       );
     }
-    final pieces = text.split('*');
     return Text.rich(
       TextSpan(
         style: _storyStyle(context),
         children: [
-          for (final (index, piece) in pieces.indexed)
+          for (final (kind, piece) in kindsIn(text))
             TextSpan(
               text: piece,
-              style: ChatColors.of(context).style(
-                index.isOdd ? PartKind.action : PartKind.speech,
-                mine: false,
-              ),
+              style: ChatColors.of(context).style(kind, mine: false),
             ),
         ],
       ),

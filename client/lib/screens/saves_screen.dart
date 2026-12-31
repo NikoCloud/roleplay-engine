@@ -134,11 +134,9 @@ class SavesScreen extends StatelessWidget {
     final words = MaterialLocalizations.of(context);
     final made = save.made.toLocal();
     final quiet = Theme.of(context).colorScheme.onSurfaceVariant;
-    final last = fillNames(
-      save.preview,
-      card.name,
-      app.persona.nameOr,
-    ).replaceAll('*', '').replaceAll(RegExp(r'\s+'), ' ');
+    final last = withoutMarks(
+      fillNames(save.preview, card.name, app.persona.nameOr),
+    ).replaceAll(RegExp(r'\s+'), ' ');
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       clipBehavior: Clip.antiAlias,

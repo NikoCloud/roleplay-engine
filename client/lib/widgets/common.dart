@@ -122,7 +122,7 @@ class ArtCard extends StatelessWidget {
 
 /// The start of a text on one line.
 String shortLine(String text) {
-  final line = text.replaceAll('*', '').replaceAll(RegExp(r'\s+'), ' ').trim();
+  final line = withoutMarks(text).replaceAll(RegExp(r'\s+'), ' ').trim();
   return line.length > 160 ? '${line.substring(0, 159)}…' : line;
 }
 

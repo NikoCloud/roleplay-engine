@@ -81,7 +81,7 @@ void main() {
         return '{"level": "not stated"}';
       };
       final work = importer();
-      expect(work.left, 20);
+      expect(work.left, 21);
       await work.run();
       final found = work.profile;
       expect(work.left, 0);
@@ -143,7 +143,8 @@ void main() {
         );
         await next.run();
         expect(next.left, 0);
-        expect(server.prompts, hasLength(19));
+        // The opening is asked about twice, because the answer had no kinds.
+        expect(server.prompts, hasLength(21));
         expect(next.profile.readings['trusts']!.level, TraitLevel.low);
       },
     );
@@ -168,7 +169,7 @@ void main() {
           .ownOnly;
       expect(own.readings.keys, ['loyal']);
       expect(own.records['looks']!.single.text, 'Tall.');
-      expect(own.leftFor(mara), 19);
+      expect(own.leftFor(mara), 20);
     });
 
     test('a model that never answers in JSON says so', () async {
