@@ -2,11 +2,15 @@ import 'dart:async';
 
 import 'age_lock.dart';
 import 'card.dart';
+import 'facts.dart';
 import 'lorebook.dart';
 import 'message_part.dart';
 import 'model_client.dart';
 import 'prompt.dart';
+import 'question.dart';
 import 'story_store.dart';
+import 'traits.dart';
+import 'turn_jobs.dart';
 
 /// One open chat: sends, streams, stops, rerolls and undoes.
 ///
@@ -19,24 +23,53 @@ class ChatSession {
     required this.connection,
     required this.persona,
     this.settings = _noSettings,
+    this.profile = _noProfile,
+    this.keepsTrack = _no,
     ModelClient? client,
   }) : _client = client ?? ModelClient() {
     messages = store.messages(chatId);
+    jobs = store.jobs(chatId);
   }
 
   final StoryStore store;
   final int chatId;
-  final CharacterCard card;
+  CharacterCard card;
   final ModelConnection? Function() connection;
   final Persona Function() persona;
   final ReplySettings Function() settings;
+
+  /// What the importer worked out about the character.
+  final Profile Function() profile;
+
+  /// Whether to work out what changed after each reply.
+  final bool Function() keepsTrack;
   final ModelClient _client;
+
+  static Profile _noProfile() => const Profile();
+  static bool _no() => false;
 
   static ReplySettings _noSettings() => const ReplySettings();
 
   void Function()? onChange;
 
   late List<Message> messages;
+
+  /// Everything done around the replies so far, oldest first.
+  late List<JobRecord> jobs;
+
+  /// The job running after the last reply, if any.
+  StoryJob? working;
+  Question? _question;
+  Completer<void>? _mustFinish;
+
+  /// Goes up whenever the running jobs or a waiting reply are out of date.
+  int _round = 0;
+  bool _closed = false;
+
+  // For the log: what the reply was given, and how long it took.
+  String _brief = '';
+  final _clock = Stopwatch();
+  Duration? _firstWords;
 
   /// The reply being written, or null when nothing is.
   String? draft;
@@ -167,12 +200,14 @@ class ChatSession {
 
   void delete(Message message) {
     if (busy) return;
+    _stopJobs();
     store.deleteMessage(chatId, store.nextTurn(chatId), message.id);
     _reload();
   }
 
   void undo() {
     if (!canUndo) return;
+    _stopJobs();
     store.undo(chatId);
     problem = null;
     _reload();
@@ -183,7 +218,9 @@ class ChatSession {
   /// Saves what was shown and stops the model.
   void close() {
     onChange = null;
+    _closed = true;
     stop();
+    _stopJobs();
   }
 
   bool _allowed(List<MessagePart> parts) {
@@ -219,6 +256,23 @@ class ChatSession {
     }
     draft = _base ?? '';
     problem = null;
+    // What a reply said doesn't matter once it's being replaced.
+    final wait = rewriting != null && _base == null ? null : _mustFinish;
+    if (wait == null) {
+      _ask(model);
+      return;
+    }
+    final round = _round;
+    onChange?.call();
+    wait.future.timeout(const Duration(seconds: 20), onTimeout: () {}).then((
+      _,
+    ) {
+      if (round == _round && busy && _stream == null) _ask(model);
+    }).ignore();
+  }
+
+  void _ask(ModelConnection model) {
+    _stopJobs();
     final base = _base;
     var prompt = _prompt(
       rewriting == null || base != null
@@ -232,6 +286,11 @@ class ChatSession {
         'Write only what comes next.]',
       );
     }
+    _brief = prompt.first.content;
+    _firstWords = null;
+    _clock
+      ..reset()
+      ..start();
     _stream = _client
         .reply(model, prompt, settings: settings())
         .listen(
@@ -240,6 +299,7 @@ class ChatSession {
               _finish(save: false, because: _lockNotice);
               return;
             }
+            _firstWords ??= _clock.elapsed;
             draft = base == null ? text : _joined(base, text);
             onChange?.call();
           },
@@ -262,7 +322,8 @@ class ChatSession {
     _stream = null;
     draft = null;
     problem = because;
-    if (save && text.isNotEmpty && text != _base) {
+    final saved = save && text.isNotEmpty && text != _base;
+    if (saved) {
       if (rewriting == null) {
         store.addMessage(chatId, _turn, Message.character([text]));
       } else {
@@ -286,6 +347,160 @@ class ChatSession {
     }
     rewriting = _base = null;
     _reload();
+    if (!saved) return;
+    _record(
+      JobRecord(
+        messageId: messages.last.id,
+        print: _printOf(messages.length - 1),
+        name: replyJob,
+        status: because == null ? JobStatus.done : JobStatus.failed,
+        took: _clock.elapsed,
+        sent: _brief,
+        got: 'First words after ${_seconds(_firstWords ?? _clock.elapsed)}',
+      ),
+    );
+    if (because == null) unawaited(_runJobs());
+  }
+
+  /// The log's name for writing the reply itself.
+  static const replyJob = 'reply';
+
+  static String _seconds(Duration time) =>
+      '${(time.inMilliseconds / 1000).toStringAsFixed(1)} s';
+
+  /// How things stand after the last message.
+  Facts get now => _factsAfter(messages);
+
+  /// Adds up what each reply still in the story changed. Undone, edited and
+  /// rerolled ones stop counting by themselves.
+  Facts _factsAfter(List<Message> history) {
+    var facts = profile().start ?? const <String, String>{};
+    for (var at = 0; at < history.length; at++) {
+      if (history[at].fromUser) continue;
+      for (final job in _doneAt(at)) {
+        facts = withChanges(facts, job.changes);
+      }
+    }
+    return facts;
+  }
+
+  Iterable<JobRecord> _doneAt(int at) {
+    final id = messages[at].id;
+    final about = jobs.where(
+      (job) => job.messageId == id && job.status == JobStatus.done,
+    );
+    if (about.isEmpty) return const [];
+    final print = _printOf(at);
+    return about.where((job) => job.print == print);
+  }
+
+  /// Stands for the exact wording of the reply at [at], and of what the user
+  /// said just before it.
+  String _printOf(int at) {
+    var from = at;
+    while (from > 0 && messages[from - 1].fromUser) {
+      from--;
+    }
+    var hash = 0x811c9dc5;
+    for (final message in messages.sublist(from, at + 1)) {
+      for (final unit in '${noticedText(message)}\n'.codeUnits) {
+        hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
+      }
+    }
+    return hash.toRadixString(16);
+  }
+
+  /// Works out what the last reply changed, one small job at a time.
+  Future<void> _runJobs() async {
+    _stopJobs();
+    if (_closed || busy || !keepsTrack()) return;
+    if (messages.isEmpty || messages.last.fromUser) return;
+    final model = connection();
+    if (model == null) return;
+    final round = _round;
+    final last = messages.length - 1;
+    final id = messages[last].id;
+    final print = _printOf(last);
+    for (final job in storyJobs) {
+      bool covered(int at) => _doneAt(at).any((done) => done.name == job.name);
+      if (covered(last)) continue;
+      // Also catches up on turns this job was stopped in.
+      var from = last;
+      while (from > 0 && last - from < 6 && !covered(from - 1)) {
+        from--;
+      }
+      final question = _question = Question(
+        _client,
+        model,
+        job.ask(
+          character: card.name,
+          user: persona().nameOr,
+          before: now,
+          happened: storyText(
+            messages.sublist(from),
+            card.name,
+            persona().nameOr,
+          ),
+        ),
+      );
+      working = job;
+      final done = job.mustFinish ? _mustFinish = Completer<void>() : null;
+      final clock = Stopwatch()..start();
+      onChange?.call();
+      var got = '';
+      var status = JobStatus.failed;
+      Facts changes = const {};
+      try {
+        got = await question.answer;
+        if (jsonIn(got) case final answer?) {
+          changes = factsFrom(answer, job.facts, locked: locked);
+          status = JobStatus.done;
+        }
+      } on ModelException catch (error) {
+        got = error.message;
+        if (round != _round) status = JobStatus.stopped;
+      }
+      if (_closed) return;
+      _record(
+        JobRecord(
+          messageId: id,
+          print: print,
+          name: job.name,
+          status: status,
+          took: clock.elapsed,
+          sent: question.prompt.last.content,
+          got: got,
+          changes: changes,
+        ),
+      );
+      if (done != null) {
+        if (identical(_mustFinish, done)) _mustFinish = null;
+        if (!done.isCompleted) done.complete();
+      }
+      // The next message is already waiting, so the rest is done next time.
+      if (round != _round || busy) break;
+    }
+    if (round == _round) {
+      working = null;
+      onChange?.call();
+    }
+  }
+
+  void _stopJobs() {
+    _round++;
+    working = null;
+    _question?.cancel();
+    _question = null;
+    if (_mustFinish case final waiting? when !waiting.isCompleted) {
+      waiting.complete();
+    }
+    _mustFinish = null;
+  }
+
+  void _record(JobRecord job) {
+    store.addJob(chatId, job);
+    jobs = store.jobs(chatId);
+    onChange?.call();
   }
 
   List<PromptMessage> _prompt(List<Message> history) {
@@ -297,6 +512,8 @@ class ChatSession {
       note: store.chatNote(chatId),
       lore: usedLore,
       locked: locked,
+      profile: profile(),
+      now: _factsAfter(history),
       contextTokens: settings().contextTokens,
     );
   }
@@ -320,8 +537,10 @@ class ChatSession {
   }
 
   void _change(Message message) {
+    _stopJobs();
     store.changeMessage(chatId, store.nextTurn(chatId), message);
     _reload();
+    unawaited(_runJobs());
   }
 
   void _say(String? text) {

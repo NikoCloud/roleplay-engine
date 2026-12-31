@@ -1,8 +1,11 @@
 import 'card.dart';
+import 'facts.dart';
 import 'lorebook.dart';
 import 'message_part.dart';
 import 'model_client.dart';
+import 'records.dart';
 import 'story_store.dart';
+import 'traits.dart';
 
 /// Who the user is in the story.
 class Persona {
@@ -24,6 +27,8 @@ List<PromptMessage> buildPrompt({
   String note = '',
   List<LoreEntry> lore = const [],
   bool? locked,
+  Profile profile = const Profile(),
+  Facts now = const {},
   int contextTokens = 12000,
 }) {
   final you = persona.nameOr;
@@ -36,14 +41,28 @@ List<PromptMessage> buildPrompt({
         '${card.name} says and does. Never speak or act for $you.',
     'Text between *asterisks* is an action. Text in [Scene: ...] guides the '
         'story. Nobody says or hears it, so follow it without mentioning it.',
-    if (card.description.isNotEmpty) '# ${card.name}\n${card.description}',
-    if (card.personality.isNotEmpty) '# Personality\n${card.personality}',
-    if (card.scenario.isNotEmpty) '# The situation\n${card.scenario}',
+    // Once the card is sorted into records, its own text isn't sent again,
+    // so the character can't snap back to how they were on day one.
+    if (profile.replacesCard)
+      ..._sheet(card, profile)
+    else ...[
+      if (card.description.isNotEmpty) '# ${card.name}\n${card.description}',
+      if (card.personality.isNotEmpty) '# Personality\n${card.personality}',
+      if (card.scenario.isNotEmpty) '# The situation\n${card.scenario}',
+      if (card.exampleMessages.isNotEmpty)
+        '# How ${card.name} talks\n${card.exampleMessages}',
+    ],
+    if (_behavior(card, profile, locked) case final lines when lines.isNotEmpty)
+      '# How ${card.name} acts\n${lines.join('\n')}',
     if (persona.about.trim().isNotEmpty) '# $you\n${persona.about.trim()}',
+    // Everything from here on changes often. Servers can reuse what's above.
     if (lore.isNotEmpty)
       '# Worth knowing\n${lore.map((entry) => entry.content).join('\n\n')}',
-    if (card.exampleMessages.isNotEmpty)
-      '# How ${card.name} talks\n${card.exampleMessages}',
+    if (now.isNotEmpty)
+      '# Right now\nThe story has moved on since the beginning. Where this '
+          'differs from anything above, this is what is true.\n'
+          '${[for (final MapEntry(:key, :value) in factNames.entries)
+            if (now[key] case final fact?) '- $value: $fact'].join('\n')}',
     if (note.trim().isNotEmpty) '# Keep in mind\n${note.trim()}',
     if (locked ?? card.ageStatus.locked)
       '# Limit\nNothing romantic or sexual may happen with ${card.name}, '
@@ -78,13 +97,46 @@ List<PromptMessage> buildPrompt({
   ];
 }
 
+/// A quote that's something said, not a description.
+final _spoken = RegExp('["“”]');
+
+Iterable<String> _sheet(CharacterCard card, Profile profile) sync* {
+  for (final section in sheetSections) {
+    final lines = [
+      for (final record in profile.records[section.id] ?? const <CardRecord>[])
+        if (record.counts)
+          section.id == 'voice' && _spoken.hasMatch(record.quote)
+              ? '- ${record.text} For example: ${record.quote}'
+              : '- ${record.text}',
+    ];
+    if (lines.isEmpty) continue;
+    final title = switch (section.id) {
+      'about' => card.name,
+      'voice' => 'How ${card.name} talks',
+      _ => section.title,
+    };
+    yield '# $title\n${lines.join('\n')}';
+  }
+}
+
+List<String> _behavior(CharacterCard card, Profile profile, bool? locked) => [
+  for (final trait in traitsFor(card))
+    if (!trait.adultsOnly || locked != true)
+      if (profile.readings[trait.id]?.level case final level?)
+        '- ${trait.at(level)}',
+];
+
 /// What the character could have noticed lately, to look for lore in.
 String recentText(List<Message> messages) => [
   for (final message in messages.skip(
     messages.length > 4 ? messages.length - 4 : 0,
   ))
-    message.fromUser ? _userText(message.parts) : message.reply,
+    noticedText(message),
 ].join('\n');
+
+/// A message without anything the character can't notice.
+String noticedText(Message message) =>
+    message.fromUser ? _userText(message.parts) : message.reply;
 
 /// Splits *actions* from speech in text a model wrote for the user.
 List<MessagePart> partsFromText(String text) => [

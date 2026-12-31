@@ -91,6 +91,35 @@ void main() {
       );
     });
 
+    test('adults are recognized without a number in digits', () {
+      for (final text in [
+        "Linda is {{user}}'s mother.",
+        'Rosa is a loving, widowed mother of two children.',
+        'A tired nurse in her late forties.',
+        'She is forty-two years old.',
+        'Age: 45. She met her husband in high school.',
+        'Age: 30. Shy as a teenager, bold now.',
+        'A middle-aged baker with 10 yrs of practice.',
+      ]) {
+        expect(ageStatusOf(text), AgeStatus.adult, reason: text);
+      }
+    });
+
+    test('signs of youth still win over everything else', () {
+      for (final (text, status) in [
+        ('She is sixteen years old.', AgeStatus.minor),
+        ('a fifteen-year-old', AgeStatus.minor),
+        ("Amy is {{user}}'s little sister.", AgeStatus.unclear),
+        ("Amy is a student. Linda is {{user}}'s mother.", AgeStatus.unclear),
+        ('Age: 18, a high school senior', AgeStatus.unclear),
+        ('Age: 40, with a teenage daughter', AgeStatus.unclear),
+        ('A girl whose mother is strict.', AgeStatus.unclear),
+        ('Age: 1000, a young girl', AgeStatus.unclear),
+      ]) {
+        expect(ageStatusOf(text), status, reason: text);
+      }
+    });
+
     test('an age in any field counts', () {
       final card = CharacterCard.fromJson(
         cardJson({

@@ -90,6 +90,19 @@ class CharacterCard {
   final Uint8List? art;
   final Map<String, Object?> _data;
 
+  /// The card's words about the character, with a heading for each part.
+  /// This is what the importer reads and looks for quotes in.
+  String get story => [
+    for (final (title, text) in [
+      ('Description', description),
+      ('Personality', personality),
+      ('Scenario', scenario),
+      ('First message', firstMessage),
+      ('Example messages', exampleMessages),
+    ])
+      if (text.isNotEmpty) '## $title\n$text',
+  ].join('\n\n');
+
   String get name => _text('name');
   String get description => _text('description');
   String get personality => _text('personality');

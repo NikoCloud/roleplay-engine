@@ -6,8 +6,11 @@ import 'package:http/http.dart' as http;
 
 /// Something went wrong with the model, said in plain words.
 class ModelException implements Exception {
-  const ModelException(this.message);
+  const ModelException(this.message, {this.status});
   final String message;
+
+  /// The server's error number, when it sent one.
+  final int? status;
   @override
   String toString() => message;
 }
@@ -236,6 +239,7 @@ class ModelClient {
       >= 500 => 'The model server had a problem (error $status).',
       _ => 'The server refused the request (error $status).',
     },
+    status: status,
   );
 
   static Map<String, String> _headers(String key) => {

@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'card.dart';
+import 'facts.dart';
 import 'message_part.dart';
+import 'traits.dart';
 
 typedef CharacterInfo = ({int id, String name});
 typedef ChatInfo = ({
@@ -58,6 +60,36 @@ class Message {
   );
 }
 
+enum JobStatus { done, failed, stopped }
+
+/// What the engine did for one reply, and what came of it.
+class JobRecord {
+  const JobRecord({
+    required this.messageId,
+    required this.print,
+    required this.name,
+    required this.status,
+    required this.took,
+    this.sent = '',
+    this.got = '',
+    this.changes = const {},
+  });
+
+  final int messageId;
+
+  /// Which wording of the message this was about. After an edit or a reroll
+  /// it no longer matches, and after an undo it does again.
+  final String print;
+  final String name;
+  final JobStatus status;
+  final Duration took;
+
+  /// What the model was given, and what it answered.
+  final String sent;
+  final String got;
+  final Facts changes;
+}
+
 /// The story file: every character, chat and message, and what changed when.
 class StoryStore {
   StoryStore.open(String path) : this._(sqlite3.open(path));
@@ -105,6 +137,16 @@ class StoryStore {
     ALTER TABLE chats ADD COLUMN title TEXT NOT NULL DEFAULT '';
     ALTER TABLE chats ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE chats ADD COLUMN note TEXT NOT NULL DEFAULT '';
+    ''',
+    '''
+    ALTER TABLE characters ADD COLUMN profile TEXT NOT NULL DEFAULT '{}';
+    CREATE TABLE jobs(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      message_id INTEGER NOT NULL, print TEXT NOT NULL,
+      name TEXT NOT NULL, status TEXT NOT NULL, ms INTEGER NOT NULL,
+      sent TEXT NOT NULL, got TEXT NOT NULL, changes TEXT NOT NULL);
+    CREATE INDEX jobs_chat ON jobs(chat_id, id);
     ''',
   ];
 
@@ -164,6 +206,21 @@ class StoryStore {
       art: row['art'] as Uint8List?,
     );
   }
+
+  Profile profile(int id) => Profile.fromJson(
+    jsonDecode(
+          _db.select('SELECT profile FROM characters WHERE id = ?', [
+                id,
+              ]).single['profile']
+              as String,
+        )
+        as Map<String, Object?>,
+  );
+
+  void setProfile(int id, Profile profile) => _db.execute(
+    'UPDATE characters SET profile = ? WHERE id = ?',
+    [jsonEncode(profile.toJson()), id],
+  );
 
   void changeCharacter(int id, CharacterCard card) => _db.execute(
     'UPDATE characters SET name = ?, card = ?, art = ? WHERE id = ?',
@@ -237,6 +294,23 @@ class StoryStore {
         'WHERE chat_id = ? AND (? IS NULL OR id <= ?) ORDER BY id',
         [copy, id, upTo, upTo],
       );
+      List<int> ids(int chat) => [
+        for (final row in _db.select(
+          'SELECT id FROM messages WHERE chat_id = ? ORDER BY id',
+          [chat],
+        ))
+          row['id'] as int,
+      ];
+      final from = ids(id);
+      for (final (index, to) in ids(copy).indexed) {
+        _db.execute(
+          'INSERT INTO jobs(chat_id, message_id, print, name, status, ms, '
+          'sent, got, changes) SELECT ?, ?, print, name, status, ms, sent, '
+          'got, changes FROM jobs WHERE chat_id = ? AND message_id = ? '
+          'ORDER BY id',
+          [copy, to, id, from[index]],
+        );
+      }
     });
     return copy;
   }
@@ -261,6 +335,51 @@ class StoryStore {
 
   void deleteChat(int id) =>
       _db.execute('DELETE FROM chats WHERE id = ?', [id]);
+
+  // Jobs: what was worked out around each reply.
+
+  void addJob(int chatId, JobRecord job) {
+    _db.execute(
+      'INSERT INTO jobs(chat_id, message_id, print, name, status, ms, sent, '
+      'got, changes) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        chatId,
+        job.messageId,
+        job.print,
+        job.name,
+        job.status.name,
+        job.took.inMilliseconds,
+        job.sent,
+        job.got,
+        jsonEncode(job.changes),
+      ],
+    );
+    // The full text is only for looking into recent turns.
+    _db.execute(
+      "UPDATE jobs SET sent = '', got = '' WHERE id = (SELECT id FROM jobs "
+      'WHERE chat_id = ? ORDER BY id DESC LIMIT 1 OFFSET 150)',
+      [chatId],
+    );
+  }
+
+  /// Oldest first.
+  List<JobRecord> jobs(int chatId) => [
+    for (final row in _db.select(
+      'SELECT * FROM jobs WHERE chat_id = ? ORDER BY id',
+      [chatId],
+    ))
+      JobRecord(
+        messageId: row['message_id'] as int,
+        print: row['print'] as String,
+        name: row['name'] as String,
+        status: JobStatus.values.byName(row['status'] as String),
+        took: Duration(milliseconds: row['ms'] as int),
+        sent: row['sent'] as String,
+        got: row['got'] as String,
+        changes: (jsonDecode(row['changes'] as String) as Map<String, Object?>)
+            .cast<String, String>(),
+      ),
+  ];
 
   // Messages. Every change is logged with its turn, so it can be undone.
 
