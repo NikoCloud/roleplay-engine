@@ -1,14 +1,56 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:engine/engine.dart';
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:roleplay_app/app_model.dart';
 import 'package:roleplay_app/starters.dart';
+import 'package:roleplay_app/widgets/attachments.dart';
 
 import 'helpers.dart';
 
 const phone = Size(360, 740);
+
+/// Always picks the same file, and remembers what was saved.
+class OnePicker extends FileSelectorPlatform {
+  OnePicker(this.name, this.bytes);
+
+  final String name;
+  final Uint8List bytes;
+
+  XFile get _file => MemoryFile(name, bytes);
+
+  @override
+  Future<XFile?> openFile({
+    List<XTypeGroup>? acceptedTypeGroups,
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async => _file;
+
+  @override
+  Future<List<XFile>> openFiles({
+    List<XTypeGroup>? acceptedTypeGroups,
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async => [_file];
+}
+
+class MemoryFile extends XFile {
+  MemoryFile(this.name, this.bytes) : super(name);
+
+  @override
+  final String name;
+  final Uint8List bytes;
+
+  @override
+  Future<int> length() async => bytes.length;
+
+  @override
+  Future<Uint8List> readAsBytes() async => bytes;
+}
 
 Future<void> choose(WidgetTester tester, Finder what) async {
   await tester.ensureVisible(what);
@@ -142,6 +184,57 @@ void main() {
     expect(app.model.card(id).greetings.last, 'Morning.');
     expect(app.model.card(id).systemPrompt, 'Keep it short.');
     expect(app.model.card(id).tags, starter.tags);
+  });
+
+  testWidgets('a picture is made small, sent, and shown in the chat', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.connect();
+    app.model.startChat(app.model.addCharacter(starter));
+    final big = (await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawColor(Colors.teal, BlendMode.src);
+      final image = await recorder.endRecording().toImage(3000, 1000);
+      return (await image.toByteData(
+        format: ui.ImageByteFormat.png,
+      ))!.buffer.asUint8List();
+    }))!;
+    final small = (await tester.runAsync(() => preparePicture(big)))!;
+    final size = (await tester.runAsync(() => decodeImageFromList(small)))!;
+    expect((size.width, size.height), (1536, 512));
+    expect(small.take(3), [0xff, 0xd8, 0xff]);
+    await expectLater(
+      tester.runAsync(
+        () => preparePicture(
+          Uint8List(9),
+        ).then<Object>((_) => 'opened', onError: (Object error) => error),
+      ),
+      completion(isA<FileException>()),
+    );
+
+    FileSelectorPlatform.instance = OnePicker('trip.png', big);
+    await app.open(tester, phone);
+    await choose(tester, find.text(starter.name));
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show a picture'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      if (find.text('trip.png').evaluate().isNotEmpty) break;
+    }
+    expect(find.text('trip.png'), findsOneWidget);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(app.prompts.first, contains('data:image/jpeg;base64,'));
+    expect(find.byType(InputChip), findsNothing);
+    expect(
+      find.bySemanticsLabel(RegExp('A picture you showed')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('thinking shows only when asked for', (tester) async {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -111,10 +112,36 @@ class ReplySettings {
 
 /// One message of what the model is sent.
 class PromptMessage {
-  const PromptMessage(this.role, this.content);
+  const PromptMessage(this.role, this.content, {this.pictures = const []});
 
   final String role;
   final String content;
+
+  /// PNG or JPEG files that belong to it.
+  final List<Uint8List> pictures;
+
+  PromptMessage saying(String text) =>
+      PromptMessage(role, text, pictures: pictures);
+
+  Map<String, Object?> toJson() => {
+    'role': role,
+    // Plain text for everyone who doesn't need more, because some servers
+    // only take that.
+    'content': pictures.isEmpty
+        ? content
+        : [
+            {'type': 'text', 'text': content},
+            for (final picture in pictures)
+              {
+                'type': 'image_url',
+                'image_url': {
+                  'url':
+                      'data:image/${picture.first == 0x89 ? 'png' : 'jpeg'}'
+                      ';base64,${base64Encode(picture)}',
+                },
+              },
+          ],
+  };
 }
 
 /// Talks to any server that speaks the OpenAI chat format.
@@ -243,10 +270,7 @@ class ModelClient {
               // Servers don't agree on what this one is called.
               'repeat_penalty': ?settings.repeatPenalty,
               'repetition_penalty': ?settings.repeatPenalty,
-              'messages': [
-                for (final message in prompt)
-                  {'role': message.role, 'content': message.content},
-              ],
+              'messages': [for (final message in prompt) message.toJson()],
             });
       // Reading a long chat can take a while before the first word.
       const patience = Duration(minutes: 3);

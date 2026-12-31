@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import 'age_lock.dart';
+import 'attachment.dart';
 import 'card.dart';
 import 'chat_session.dart';
 import 'facts.dart';
@@ -34,6 +35,7 @@ class SaveFile {
     this.card,
     this.characterName,
     this.sheet = const Profile(),
+    this.files = const [],
   });
 
   final String name;
@@ -51,6 +53,9 @@ class SaveFile {
 
   /// What was worked out from the card, so it needn't be read again.
   final Profile sheet;
+
+  /// The pictures and documents in [messages], when they came along.
+  final List<NewFile> files;
 
   /// Made from everything in it but its name, so the same save has the same id
   /// everywhere, and no two different ones share it.
@@ -76,6 +81,7 @@ class SaveFile {
     Map<String, Object?> json, {
     CharacterCard? card,
     Profile sheet = const Profile(),
+    List<NewFile> files = const [],
   }) {
     final messages = [
       for (final (index, body) in _maps(json['messages']).indexed)
@@ -121,6 +127,7 @@ class SaveFile {
       ],
       card: card,
       sheet: sheet,
+      files: files,
     );
   }
 
@@ -162,15 +169,18 @@ class SaveFile {
   bool breaksLockOf(CharacterCard character) {
     final openings = {...character.greetings};
     return [
-      note,
-      for (final message in messages) ...[
-        for (final part in message.parts) part.text,
-        for (final version in message.versions)
-          if (!openings.contains(version)) version,
-      ],
-      for (final job in jobs) ...job.changes.values,
-      for (final moment in moments) moment.text,
-    ].any(breaksAgeLock);
+          note,
+          for (final message in messages) ...[
+            for (final part in message.parts) part.text,
+            for (final version in message.versions)
+              if (!openings.contains(version)) version,
+          ],
+          for (final job in jobs) ...job.changes.values,
+          for (final moment in moments) moment.text,
+          for (final file in files) file.text,
+        ].any(breaksAgeLock) ||
+        // Nobody can check what's on one.
+        messages.any((message) => message.files.any((file) => file.isPicture));
   }
 
   /// Keeps only what's worth keeping of a chat's [jobs].

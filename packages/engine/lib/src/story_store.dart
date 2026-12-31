@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'attachment.dart';
 import 'card.dart';
 import 'facts.dart';
 import 'lorebook.dart';
@@ -42,13 +43,14 @@ typedef ChatInfo = ({
 
 /// One message. A character's message keeps every version that was written.
 class Message {
-  Message.user(this.parts, {this.id = 0})
+  Message.user(this.parts, {this.files = const [], this.id = 0})
     : fromUser = true,
       versions = const [],
       active = 0;
 
   Message.character(this.versions, {this.active = 0, this.id = 0})
     : fromUser = false,
+      files = const [],
       parts = const [];
 
   factory Message._load(int id, String body) =>
@@ -56,10 +58,18 @@ class Message {
 
   factory Message.fromJson(Map<String, Object?> json, {int id = 0}) {
     if (json['parts'] case final List<Object?> parts) {
-      return Message.user([
-        for (final part in parts)
-          MessagePart.fromJson(part! as Map<String, Object?>),
-      ], id: id);
+      return Message.user(
+        [
+          for (final part in parts)
+            MessagePart.fromJson(part! as Map<String, Object?>),
+        ],
+        files: [
+          if (json['files'] case final List<Object?> files)
+            for (final file in files)
+              Attachment.fromJson(file! as Map<String, Object?>),
+        ],
+        id: id,
+      );
     }
     final versions = [...(json['versions']! as List).cast<String>()];
     return Message.character(
@@ -72,17 +82,26 @@ class Message {
   final int id;
   final bool fromUser;
   final List<MessagePart> parts;
+
+  /// The pictures and documents the user sent with it.
+  final List<Attachment> files;
   final List<String> versions;
   final int active;
 
   String get reply => versions[active];
 
-  String get plainText =>
-      fromUser ? parts.map((part) => part.text).join(' ') : reply;
+  String get plainText => fromUser
+      ? [
+          for (final file in files) file.mention,
+          for (final part in parts) part.text,
+        ].join(' ')
+      : reply;
 
   Map<String, Object?> toJson() => fromUser
       ? {
           'parts': [for (final part in parts) part.toJson()],
+          if (files.isNotEmpty)
+            'files': [for (final file in files) file.toJson()],
         }
       : {'versions': versions, 'active': active};
 
@@ -337,6 +356,30 @@ class StoryStore {
 
   void deleteCharacter(int id) =>
       _db.execute('DELETE FROM characters WHERE id = ?', [id]);
+
+  // Pictures and documents in messages.
+
+  Attachment addFile(NewFile file) {
+    final id = Attachment.idOf(file.bytes);
+    _db.execute('INSERT OR IGNORE INTO files(id, type, data) VALUES(?, ?, ?)', [
+      id,
+      file.isPicture ? 'picture' : 'document',
+      file.bytes,
+    ]);
+    return Attachment(
+      id: id,
+      name: file.name,
+      isPicture: file.isPicture,
+      size: file.bytes.length,
+    );
+  }
+
+  /// Null when it was cleaned up.
+  Uint8List? file(String id) =>
+      _db.select('SELECT data FROM files WHERE id = ?', [
+            id,
+          ]).firstOrNull?['data']
+          as Uint8List?;
 
   // Lorebooks that aren't part of a card.
 
@@ -627,6 +670,9 @@ class StoryStore {
 
   /// Puts [save] with a character. The same one twice stays one.
   int putSave(int characterId, SaveFile save) {
+    for (final file in save.files) {
+      addFile(file);
+    }
     final contentId = save.id;
     final same = _db.select(
       'SELECT id FROM saves WHERE character_id = ? AND content_id = ?',
@@ -670,6 +716,16 @@ class StoryStore {
       moments: save.moments,
       card: character(characterId),
       sheet: profile(characterId),
+      files: [
+        for (final used in {
+          for (final message in save.messages)
+            for (final file in message.files) file.id: file,
+        }.values)
+          if (file(used.id) case final bytes?)
+            used.isPicture
+                ? NewFile.picture(used.name, bytes)
+                : NewFile.document(used.name, utf8.decode(bytes)),
+      ],
     );
   }
 

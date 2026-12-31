@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
+import 'attachment.dart';
 import 'card.dart';
 import 'moments.dart';
 import 'prompt.dart';
@@ -100,6 +101,15 @@ class SaveExport {
           if (_lines[index] == null || !_restores(_lines[index]!, message))
             {'at': index + 1, 'message': message.toJson()},
       ],
+      if (save.files.isNotEmpty)
+        'files': [
+          for (final file in save.files)
+            {
+              'name': file.name,
+              'picture': file.isPicture,
+              'data': base64Encode(file.bytes),
+            },
+        ],
       'moments': [
         for (final moment in save.moments)
           {...SaveFile.momentJson(moment), 'counts': counting.contains(moment)},
@@ -253,6 +263,14 @@ class SaveExport {
         final Map<String, Object?> sheet => Profile.fromJson(sheet),
         _ => const Profile(),
       },
+      files: [
+        for (final file in _maps(layer['files']))
+          if (base64Decode(file['data']! as String) case final bytes)
+            if (file['picture'] != true)
+              NewFile.document(file['name']! as String, utf8.decode(bytes))
+            else if (isPictureFile(bytes))
+              NewFile.picture(file['name']! as String, bytes),
+      ],
     );
   }
 

@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'attachment.dart';
 import 'card.dart';
 import 'facts.dart';
 import 'lorebook.dart';
@@ -33,6 +38,8 @@ List<PromptMessage> buildPrompt({
   List<Moment> earlier = const [],
   List<Moment> outOfSight = const [],
   int contextTokens = 12000,
+  Uint8List? Function(String id)? fileOf,
+  bool sendPictures = true,
 }) {
   final you = persona.nameOr;
   String fill(String text) => fillNames(text, card.name, you);
@@ -83,17 +90,40 @@ List<PromptMessage> buildPrompt({
 
   final history = <PromptMessage>[];
   final from = firstInSight(messages, contextTokens);
+  // Each picture takes as much room as a page of text, so only the latest go.
+  var picturesLeft = sendPictures ? 4 : 0;
   for (final message in messages.sublist(from).reversed) {
+    final pictures = <Uint8List>[];
+    final shown = <String>[];
+    for (final file in message.files) {
+      final bytes = fileOf?.call(file.id);
+      if (bytes != null && !file.isPicture) {
+        shown.add(_document(file, bytes, contextTokens * 2, you));
+        continue;
+      }
+      shown.add(file.mention);
+      if (bytes != null && picturesLeft > 0) {
+        picturesLeft--;
+        pictures.add(bytes);
+      }
+    }
     final text = message.fromUser
-        ? _userText(message.parts)
+        ? [
+            ...shown,
+            _userText(message.parts),
+          ].where((text) => text.isNotEmpty).join('\n\n')
         : fill(message.reply);
     if (text.isEmpty) continue;
     final role = message.fromUser ? 'user' : 'assistant';
     if (history.isNotEmpty && history.first.role == role) {
       // Some models refuse two messages in a row from the same side.
-      history.first = PromptMessage(role, '$text\n\n${history.first.content}');
+      history.first = PromptMessage(
+        role,
+        '$text\n\n${history.first.content}',
+        pictures: [...pictures, ...history.first.pictures],
+      );
     } else {
-      history.insert(0, PromptMessage(role, text));
+      history.insert(0, PromptMessage(role, text, pictures: pictures));
     }
   }
   return [
@@ -102,6 +132,14 @@ List<PromptMessage> buildPrompt({
       const PromptMessage('user', '[Scene: the story starts.]'),
     ...history,
   ];
+}
+
+String _document(Attachment file, Uint8List bytes, int limit, String you) {
+  final text = utf8.decode(bytes, allowMalformed: true);
+  return text.length <= limit
+      ? '[$you shows a document, “${file.name}”:]\n$text\n[End of document]'
+      : '[$you shows a document, “${file.name}”. This is only the start:]\n'
+            '${text.substring(0, limit)}\n[The rest is left out]';
 }
 
 /// A quote that's something said, not a description.
@@ -113,6 +151,9 @@ int firstInSight(List<Message> messages, int contextTokens) {
   var room = contextTokens * 4;
   for (var at = messages.length - 1; at >= 0; at--) {
     room -= noticedText(messages[at]).length;
+    for (final file in messages[at].files) {
+      room -= file.isPicture ? 4000 : min(file.size, contextTokens * 2);
+    }
     if (room < 0 && at < messages.length - 1) return at + 1;
   }
   return 0;
@@ -153,8 +194,12 @@ String recentText(List<Message> messages) => [
 ].join('\n');
 
 /// A message without anything the character can't notice.
-String noticedText(Message message) =>
-    message.fromUser ? _userText(message.parts) : message.reply;
+String noticedText(Message message) => message.fromUser
+    ? [
+        for (final file in message.files) file.mention,
+        _userText(message.parts),
+      ].where((text) => text.isNotEmpty).join(' ')
+    : message.reply;
 
 /// Splits *actions* from speech in text a model wrote for the user.
 List<MessagePart> partsFromText(String text) => [

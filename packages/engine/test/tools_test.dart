@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:engine/engine.dart';
 import 'package:test/test.dart';
 
@@ -61,7 +63,157 @@ class Chat {
       jsonDecode(server.prompts.last) as Map<String, Object?>;
 }
 
+final jpeg = Uint8List.fromList([0xff, 0xd8, 0xff, ...List.filled(20, 7)]);
+
 void main() {
+  group('pictures and documents:', () {
+    test('both reach the model, and undo takes them back', () async {
+      final chat = await Chat.open();
+      chat.session.send(
+        const [MessagePart(PartKind.speech, 'Look.')],
+        files: [
+          NewFile.picture('cat.jpg', jpeg),
+          NewFile.document('list.txt', 'Bread and salt'),
+        ],
+      );
+      await chat.idle();
+      final content =
+          ((chat.lastRequest['messages']! as List).last as Map)['content']
+              as List;
+      expect((content.first as Map)['text'], contains('Bread and salt'));
+      expect((content.first as Map)['text'], endsWith('Look.'));
+      expect(
+        ((content.last as Map)['image_url'] as Map)['url'],
+        'data:image/jpeg;base64,${base64Encode(jpeg)}',
+      );
+      // Notes and moments only know that something was shown.
+      expect(
+        storyText(chat.session.messages, 'Ana', 'Sam'),
+        contains('[Shows a picture: cat.jpg]'),
+      );
+      chat.session.undo();
+      expect(chat.session.messages, hasLength(1));
+    });
+
+    test('a file alone is a message', () async {
+      final chat = await Chat.open();
+      expect(chat.session.send(const []), isFalse);
+      expect(
+        chat.session.send(const [], files: [NewFile.picture('a.jpg', jpeg)]),
+        isTrue,
+      );
+      await chat.idle();
+      expect(chat.session.messages.last.fromUser, isFalse);
+    });
+
+    test('a model that cannot see still answers, and says so', () async {
+      final chat = await Chat.open();
+      chat.server.answer = (prompt) =>
+          prompt.contains('image_url') ? '' : 'What is it?';
+      chat.session.send(const [], files: [NewFile.picture('cat.jpg', jpeg)]);
+      await chat.idle();
+      expect(chat.session.messages.last.reply, 'What is it?');
+      expect(chat.session.problem, contains("can't see pictures"));
+      expect(chat.server.prompts.last, contains('[Shows a picture: cat.jpg]'));
+      final asked = chat.server.prompts.length;
+      await chat.say('A cat!');
+      expect(chat.server.prompts, hasLength(asked + 1));
+      expect(chat.session.problem, isNull);
+    });
+
+    test('a long document is cut, and only the latest pictures go', () {
+      final store = StoryStore.inMemory();
+      addTearDown(store.close);
+      final long = store.addFile(NewFile.document('long.txt', 'word ' * 9000));
+      final pictures = [
+        for (var i = 0; i < 5; i++)
+          store.addFile(
+            NewFile.picture('$i.jpg', Uint8List.fromList([...jpeg, i])),
+          ),
+      ];
+      final sent = buildPrompt(
+        card: card(),
+        messages: [
+          Message.user(const [], files: [long], id: 1),
+          for (final (index, picture) in pictures.indexed)
+            Message.user(const [], files: [picture], id: index + 2),
+        ],
+        fileOf: store.file,
+      );
+      expect(sent.last.pictures, hasLength(4));
+      expect(sent.last.pictures.last.last, 4);
+      expect(sent.last.content, contains('The rest is left out'));
+      expect(sent.last.content.length, lessThan(26000));
+    });
+
+    test('they stay with a save, also through a file', () async {
+      final chat = await Chat.open();
+      chat.session.send(
+        const [MessagePart(PartKind.speech, 'Look.')],
+        files: [
+          NewFile.picture('cat.jpg', jpeg),
+          NewFile.document('list.txt', 'Bread'),
+        ],
+      );
+      await chat.idle();
+      final save = chat.store.saveFile(chat.store.addSave(chat.id));
+      final out = SaveExport(save, user: 'Sam');
+      expect(out.conversation, contains('[Shows a picture: cat.jpg]'));
+      final back = SaveExport.open([(name: 'a.zip', bytes: out.zip)]).single;
+      expect(back.id, save.id);
+      final other = StoryStore.inMemory();
+      addTearDown(other.close);
+      final who = other.addCharacter(back.card!);
+      other.putSave(who, back);
+      final id = other.startFromSave(who, back);
+      final files = other.messages(id)[1].files;
+      expect(other.file(files.first.id), jpeg);
+      expect(utf8.decode(other.file(files.last.id)!), 'Bread');
+    });
+
+    test('nobody checks a picture for the age lock, so none is sent', () async {
+      final chat = await Chat.open(
+        CharacterCard.write(name: 'Kim', description: 'A baker.'),
+      );
+      final sent = chat.session.send(
+        const [],
+        files: [NewFile.picture('a.jpg', jpeg)],
+      );
+      expect(sent, isFalse);
+      expect(chat.session.problem, contains("can't be checked"));
+      expect(
+        chat.session.send(
+          const [],
+          files: [NewFile.document('a.txt', 'They kiss.')],
+        ),
+        isFalse,
+      );
+    });
+
+    test('text and Word files are read, and others say why not', () {
+      final word = ZipEncoder().encodeBytes(
+        Archive()..add(
+          ArchiveFile.string(
+            'word/document.xml',
+            '<w:document><w:p><w:r><w:t>Salt &amp; bread</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t xml:space="preserve">Two</w:t></w:r></w:p>'
+                '</w:document>',
+          ),
+        ),
+      );
+      expect(documentText('a.docx', word), 'Salt & bread\nTwo');
+      expect(documentText('a.md', utf8.encode('# Hi')), '# Hi');
+      for (final (name, bytes) in [
+        ('a.pdf', utf8.encode('%PDF')),
+        ('a.docx', utf8.encode('no')),
+        ('a.txt', jpeg),
+        ('a.txt', Uint8List(0)),
+      ]) {
+        expect(() => documentText(name, bytes), throwsA(isA<FileException>()));
+      }
+    });
+  });
+
   test('only reply settings the user changed are sent', () async {
     final chat = await Chat.open();
     await chat.say('Hello');

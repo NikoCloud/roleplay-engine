@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../app_model.dart';
 import '../look.dart';
+import '../files.dart';
+import '../widgets/attachments.dart';
 import '../widgets/common.dart';
 import '../widgets/kinds.dart';
 import 'connect_screen.dart';
@@ -57,6 +59,9 @@ class _ChatState extends State<_Chat> {
   static const _newest = ValueKey('newest');
 
   final _text = KindController();
+
+  /// What goes along with the next message.
+  final _files = <NewFile>[];
   final _scroll = ScrollController();
   ChatSession? _open;
   StreamSubscription<String>? _suggesting;
@@ -118,9 +123,10 @@ class _ChatState extends State<_Chat> {
 
   void _send() {
     final parts = _text.parts;
-    if (_working || parts.isEmpty) return;
-    if (_chat.send(parts)) {
+    if (_working || parts.isEmpty && _files.isEmpty) return;
+    if (_chat.send(parts, files: [..._files])) {
       _text.clear();
+      _files.clear();
       _toBottom();
     }
   }
@@ -200,6 +206,36 @@ class _ChatState extends State<_Chat> {
       );
   }
 
+  Future<void> _attach({required bool pictures}) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final picked = await pickFiles(
+      context,
+      label: pictures ? 'Pictures' : 'Documents',
+      endings: pictures
+          ? ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
+          : ['txt', 'md', 'docx', 'json', 'csv', 'html', 'xml', 'log'],
+      types: pictures
+          ? ['image/*']
+          : [
+              'text/*',
+              'application/json',
+              'application/vnd.openxmlformats-officedocument'
+                  '.wordprocessingml.document',
+            ],
+      several: true,
+    );
+    for (final file in picked) {
+      try {
+        final ready = pictures
+            ? NewFile.picture(file.name, await preparePicture(file.bytes))
+            : NewFile.document(file.name, documentText(file.name, file.bytes));
+        if (mounted) setState(() => _files.add(ready));
+      } on FileException catch (error) {
+        messenger.showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
   void _tools() {
     final replied = _chat.messages.isNotEmpty && !_chat.messages.last.fromUser;
     showChoices(context, [
@@ -214,6 +250,16 @@ class _ChatState extends State<_Chat> {
           name: 'Continue their reply',
           action: _chat.continueReply,
         ),
+      (
+        icon: Icons.image_outlined,
+        name: 'Show a picture',
+        action: () => _attach(pictures: true),
+      ),
+      (
+        icon: Icons.description_outlined,
+        name: 'Share a document',
+        action: () => _attach(pictures: false),
+      ),
       (
         icon: Icons.push_pin_outlined,
         name: 'Something to keep in mind',
@@ -296,7 +342,13 @@ class _ChatState extends State<_Chat> {
           child: rewriting
               ? _Reply(_chat.draft!)
               : message.fromUser
-              ? _UserText(message.parts)
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (message.files.isNotEmpty) SentFiles(message.files),
+                    if (message.parts.isNotEmpty) _UserText(message.parts),
+                  ],
+                )
               : _Reply(
                   fillNames(
                     message.reply,
@@ -549,6 +601,11 @@ class _ChatState extends State<_Chat> {
         ),
         child: Column(
           children: [
+            if (_files.isNotEmpty)
+              WaitingFiles(
+                files: _files,
+                onRemove: (file) => setState(() => _files.remove(file)),
+              ),
             KindButtons(controller: _text),
             const SizedBox(height: 8),
             Row(

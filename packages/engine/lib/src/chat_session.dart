@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'age_lock.dart';
+import 'attachment.dart';
 import 'card.dart';
 import 'facts.dart';
 import 'lorebook.dart';
@@ -147,17 +148,24 @@ class ChatSession {
       !busy &&
       messages.isNotEmpty &&
       messages.last.fromUser &&
-      reachesCharacter(messages.last.parts);
+      noticedText(messages.last).isNotEmpty;
 
   /// Returns false when the message was turned away and should be kept.
-  bool send(List<MessagePart> parts) {
-    if (busy || parts.isEmpty) return false;
-    if (!_allowed(parts)) return false;
+  bool send(List<MessagePart> parts, {List<NewFile> files = const []}) {
+    if (busy || parts.isEmpty && files.isEmpty) return false;
+    if (!_allowed(parts, files)) return false;
     _turn = store.nextTurn(chatId);
-    store.addMessage(chatId, _turn, Message.user(parts));
+    store.addMessage(
+      chatId,
+      _turn,
+      Message.user(
+        parts,
+        files: [for (final file in files) store.addFile(file)],
+      ),
+    );
     _reload();
     // Nobody hears a thought, so there is nothing to answer.
-    if (reachesCharacter(parts)) _write();
+    if (noticedText(messages.last).isNotEmpty) _write();
     return true;
   }
 
@@ -222,8 +230,9 @@ class ChatSession {
   }
 
   bool editUser(Message message, List<MessagePart> parts) {
-    if (busy || parts.isEmpty || !_allowed(parts)) return false;
-    _change(Message.user(parts, id: message.id));
+    if (busy || parts.isEmpty && message.files.isEmpty) return false;
+    if (!_allowed(parts)) return false;
+    _change(Message.user(parts, files: message.files, id: message.id));
     return true;
   }
 
@@ -268,8 +277,18 @@ class ChatSession {
     _stopJobs();
   }
 
-  bool _allowed(List<MessagePart> parts) {
-    final text = parts.map((part) => part.text).join(' ');
+  bool _allowed(List<MessagePart> parts, [List<NewFile> files = const []]) {
+    if (locked && files.any((file) => file.isPicture)) {
+      _say(
+        "Pictures can't be checked, so they only work with characters whose "
+        'card clearly says they are adults.',
+      );
+      return false;
+    }
+    final text = [
+      for (final part in parts) part.text,
+      for (final file in files) file.text,
+    ].join(' ');
     if (looksLikeKey(text)) {
       _say(
         "That looks like a key, so it wasn't sent. Keys go in "
@@ -320,6 +339,16 @@ class ChatSession {
     }).ignore();
   }
 
+  /// Models that turned out not to see pictures.
+  final _blind = <String>{};
+
+  /// Whether this reply is being asked for again without the pictures.
+  bool _withoutPictures = false;
+
+  static bool _maybeBlind(Object error) =>
+      error is ModelException &&
+      const [400, 404, 415, 422, 500, 501].contains(error.status);
+
   void _ask(ModelConnection model) {
     _stopJobs();
     final base = _base;
@@ -362,13 +391,34 @@ class ChatSession {
             draft = base == null ? text : _joined(base, text);
             onChange?.call();
           },
-          onError: (Object error) => _finish(
-            save: true,
-            because: error is ModelException
-                ? error.message
-                : 'Something went wrong while writing the reply.',
-          ),
-          onDone: () => _finish(save: true),
+          onError: (Object error) {
+            if (_maybeBlind(error) &&
+                prompt.any((message) => message.pictures.isNotEmpty)) {
+              // The character can still be told there is one.
+              _blind.add(model.id);
+              _withoutPictures = true;
+              _ask(model);
+              return;
+            }
+            // It failed without them too, so they weren't the problem.
+            if (_withoutPictures) _blind.remove(model.id);
+            _finish(
+              save: true,
+              because: error is ModelException
+                  ? error.message
+                  : 'Something went wrong while writing the reply.',
+            );
+          },
+          onDone: () {
+            final told = _withoutPictures;
+            _finish(save: true);
+            if (told) {
+              _say(
+                "${model.model} can't see pictures. ${card.name} only knows "
+                'that you showed one.',
+              );
+            }
+          },
           cancelOnError: true,
         );
     onChange?.call();
@@ -380,6 +430,7 @@ class ChatSession {
     unawaited(_stream?.cancel());
     _stream = null;
     draft = null;
+    _withoutPictures = false;
     problem = because;
     final saved = save && text.isNotEmpty && text != _base;
     if (saved) {
@@ -615,6 +666,8 @@ class ChatSession {
                 if (unsent.contains(moment.messageId)) moment,
             ], recent),
       contextTokens: settings().contextTokens,
+      fileOf: store.file,
+      sendPictures: !_blind.contains(connection()?.id),
     );
   }
 
@@ -624,7 +677,7 @@ class ChatSession {
     return last.role == 'user'
         ? [
             ...prompt.take(prompt.length - 1),
-            PromptMessage('user', '${last.content}\n\n$ask'),
+            last.saying('${last.content}\n\n$ask'),
           ]
         : [...prompt, PromptMessage('user', ask)];
   }
