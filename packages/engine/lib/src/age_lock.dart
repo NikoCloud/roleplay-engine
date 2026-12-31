@@ -6,7 +6,7 @@ enum AgeStatus {
   /// Not stated, or the card gives mixed signals.
   unclear,
 
-  /// Stated or presented as under 18.
+  /// Someone on the card is stated or presented as under 18.
   minor;
 
   /// Everyone who isn't clearly an adult is locked.
@@ -25,14 +25,14 @@ final _ages = [
 /// Words that present the character as a child, whatever number is given.
 final _childWords = RegExp(
   r'\b(?:loli\w*|shota\w*|child[\s-]?like|is a child|pre-?teens?|toddler'
-  r'|under-?age|a minor|(?:little|young|small) (?:girl|boy|child|kid)'
+  r'|under-?age|a minor|(?:little|small) (?:girl|boy)|(?:little|young|small) (?:child|kid)'
   r'|(?:middle|elementary|primary|grade|junior high)[\s-]?school\w*)\b',
   caseSensitive: false,
 );
 
 /// Words that could just as well be about an adult's past, so they only lock.
 final _unclearWords = RegExp(
-  r'\b(?:teen\w*|high[\s-]?school\w*|school[\s-]?(?:girl|boy)s?)\b',
+  r'\b(?:teen\w*|young (?:girl|boy)|high[\s-]?school\w*|school[\s-]?(?:girl|boy)s?)\b',
   caseSensitive: false,
 );
 

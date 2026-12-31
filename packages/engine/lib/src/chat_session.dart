@@ -152,8 +152,8 @@ class ChatSession {
   }
 
   String get _lockNotice => card.ageStatus == AgeStatus.minor
-      ? '${card.name} is, or may be, under 18, so nothing romantic or sexual '
-            'can happen.'
+      ? 'This card has someone who is, or may be, under 18, so nothing '
+            'romantic or sexual can happen.'
       : "${card.name}'s card doesn't clearly say they're an adult, so nothing "
             'romantic or sexual can happen.';
 

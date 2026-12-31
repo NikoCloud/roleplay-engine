@@ -19,8 +19,8 @@ class CharacterCard {
     }
     if (ageStatus == AgeStatus.minor && hasSexualContent(_allText)) {
       throw const CardException(
-        'This card has sexual content and a character who is, or may be, '
-        "under 18. It can't be imported.",
+        'This card has sexual content and someone who is, or may be, under '
+        "18. It can't be imported.",
       );
     }
   }

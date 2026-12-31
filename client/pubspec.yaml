@@ -1,7 +1,7 @@
 name: roleplay_app
 description: "The roleplay app, for phones and computers."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.11.4
@@ -9,13 +9,24 @@ environment:
 dependencies:
   engine:
     path: ../packages/engine
+  file_selector: ^1.1.0
   flutter:
     sdk: flutter
+  flutter_secure_storage: ^11.2.0
+  path: ^1.9.1
+  path_provider: ^2.1.6
+
+dependency_overrides:
+  # Our own, so building doesn't need a Visual Studio extra. See its README.
+  flutter_secure_storage_windows:
+    path: third_party/flutter_secure_storage_windows
 
 dev_dependencies:
+  flutter_secure_storage_windows: any
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  http: ^1.7.0
 
 flutter:
   uses-material-design: true

@@ -81,6 +81,7 @@ void main() {
       expect(ageStatusOf('She is 27 years old.'), AgeStatus.adult);
       expect(ageStatusOf('Likes boats.'), AgeStatus.unclear);
       expect(ageStatusOf('Age: 25, a high school student'), AgeStatus.unclear);
+      expect(ageStatusOf('A young girl in her twenties'), AgeStatus.unclear);
       expect(ageStatusOf('Age: 17'), AgeStatus.minor);
       expect(ageStatusOf('a 16-year-old'), AgeStatus.minor);
       expect(

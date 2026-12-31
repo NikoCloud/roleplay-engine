@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'screens/characters_screen.dart';
 import 'screens/chats_screen.dart';
+import 'screens/connect_screen.dart';
 import 'screens/settings_screen.dart';
 
 /// Windows at least this wide get the side rail instead of the bottom bar.
@@ -34,7 +35,14 @@ class _AppShellState extends State<AppShell> {
     final screens = IndexedStack(
       key: _screensKey,
       index: _index,
-      children: const [ChatsScreen(), CharactersScreen(), SettingsScreen()],
+      children: [
+        ChatsScreen(
+          onConnect: () => openConnect(context),
+          onCharacters: () => _open(1),
+        ),
+        const CharactersScreen(),
+        const SettingsScreen(),
+      ],
     );
 
     return Scaffold(
