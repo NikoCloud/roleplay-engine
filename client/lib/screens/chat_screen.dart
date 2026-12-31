@@ -9,6 +9,7 @@ import '../look.dart';
 import '../widgets/common.dart';
 import '../widgets/kinds.dart';
 import 'connect_screen.dart';
+import 'memory_screen.dart';
 import 'personality_screen.dart';
 import 'personas_screen.dart';
 import 'settings_screen.dart';
@@ -69,6 +70,7 @@ class _ChatState extends State<_Chat> {
     super.didChangeDependencies();
     _app = AppScope.of(context);
     if (_open != null) return;
+    _app.leaveNotes(widget.chatId);
     final chat = _open = ChatSession(
       store: _app.store,
       chatId: widget.chatId,
@@ -78,6 +80,7 @@ class _ChatState extends State<_Chat> {
       settings: () => _app.replies,
       profile: () => _app.profile(widget.characterId),
       keepsTrack: () => _app.keepsTrack,
+      remembersEarlier: () => _app.remembersEarlier,
       client: _app.client,
     );
     if (chat.messages.isNotEmpty) _lastOld = chat.messages.last.id;
@@ -316,7 +319,11 @@ class _ChatState extends State<_Chat> {
     final side = look.showArt && width >= 900 ? width * 0.38 : 0.0;
     return Scaffold(
       extendBodyBehindAppBar: true,
-      endDrawer: _ChatPanel(chat: _chat, onNote: _editNote),
+      endDrawer: _ChatPanel(
+        chat: _chat,
+        characterId: widget.characterId,
+        onNote: _editNote,
+      ),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         flexibleSpace: const DecoratedBox(
@@ -705,10 +712,25 @@ TextStyle _storyStyle(BuildContext context) => TextStyle(
 
 /// Everything about this one chat, from the button at the top right.
 class _ChatPanel extends StatelessWidget {
-  const _ChatPanel({required this.chat, required this.onNote});
+  const _ChatPanel({
+    required this.chat,
+    required this.characterId,
+    required this.onNote,
+  });
 
   final ChatSession chat;
+  final int characterId;
   final VoidCallback onNote;
+
+  String _remembers(AppModel app) {
+    final here = chat.moments.length;
+    final before = app.remembersEarlier
+        ? earlierMoments(app.store, chat.chatId).length
+        : 0;
+    return here + before == 0
+        ? 'Nothing yet'
+        : '$here from this chat, $before from earlier ones';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -737,6 +759,13 @@ class _ChatPanel extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               onTap: onNote,
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.auto_stories_outlined),
+              title: Text('What ${chat.card.name} remembers'),
+              subtitle: Text(_remembers(app)),
+              onTap: () => openMemory(context, chat.chatId, characterId),
             ),
             if (chat.card.lorebook.isNotEmpty)
               ListTile(

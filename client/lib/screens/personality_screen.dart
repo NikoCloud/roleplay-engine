@@ -40,11 +40,16 @@ class PersonalityScreen extends StatelessWidget {
                     const _Heading('Personality'),
                     for (final trait in traitsFor(card))
                       _trait(context, app, trait, profile.readings[trait.id]),
-                    if (profile.start case final start?
-                        when start.isNotEmpty) ...[
-                      const _Heading('When the story starts'),
-                      FactList(start, card: card),
-                    ],
+                    for (final MapEntry(key: opening, value: facts)
+                        in profile.starts.entries)
+                      if (facts.isNotEmpty) ...[
+                        _Heading(
+                          card.greetings.length > 1
+                              ? 'How opening ${opening + 1} starts'
+                              : 'When the story starts',
+                        ),
+                        FactList(facts, card: card),
+                      ],
                   ],
                 ),
               ),

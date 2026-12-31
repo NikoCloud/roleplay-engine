@@ -112,6 +112,25 @@ class CharacterPage extends StatelessWidget {
     );
   }
 
+  void _openings(BuildContext context, AppModel app, CharacterCard card) =>
+      showChoices(context, [
+        for (final (index, opening) in card.greetings.indexed)
+          (
+            icon: Icons.play_arrow_outlined,
+            name: _short(fillNames(opening, card.name, app.persona.nameOr)),
+            action: () =>
+                openChat(context, app.startChat(id, opening: index), id),
+          ),
+      ]);
+
+  static String _short(String text) {
+    final line = text
+        .replaceAll('*', '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return line.length > 160 ? '${line.substring(0, 159)}…' : line;
+  }
+
   String _known(AppModel app, CharacterCard card) {
     if (app.isReading(id)) return 'Reading the card';
     final left = app.profile(id).leftFor(card);
@@ -145,6 +164,11 @@ class CharacterPage extends StatelessWidget {
           onPressed: () => openChat(context, app.startChat(id), id),
           child: const Text('Start a chat'),
         ),
+        if (card.greetings.length > 1)
+          TextButton(
+            onPressed: () => _openings(context, app, card),
+            child: const Text('Start with another opening'),
+          ),
         for (final chat in chats.take(5))
           ListTile(
             contentPadding: EdgeInsets.zero,

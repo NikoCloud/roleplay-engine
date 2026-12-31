@@ -31,6 +31,8 @@ class TestApp {
       finder: NoServers(),
       client: ModelClient(newClient: () => MockClient.streaming(_answer)),
     );
+    // Keeps the requests in each test to the ones it's about.
+    model.readsNewCards = false;
   }
 
   final vault = MemoryVault();

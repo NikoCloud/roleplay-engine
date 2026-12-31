@@ -65,8 +65,8 @@ void main() {
       expect(find.textContaining('Tea?'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pump(const Duration(seconds: 1));
-      // The reply, and the two notes about what changed.
-      expect(app.prompts, hasLength(3));
+      // The reply, and the three notes about it.
+      expect(app.prompts, hasLength(4));
       expect(app.prompts.join(), isNot(contains('looks cold')));
       expect(tester.takeException(), isNull);
     });
@@ -325,7 +325,7 @@ void main() {
     final id = app.model.addCharacter(starter);
     app.answer = (prompt) => prompt.contains('that say it')
         ? '{"records": [{"text": "She is tall.", "quote": "Tall, weathered"}]}'
-        : prompt.contains('right when the story starts')
+        : prompt.contains('right when this story starts')
         ? '{"character_place": "the lighthouse"}'
         : '{"level": "high", "how": "stated", "quote": "Dry humor"}';
     await app.open(tester, phone);
@@ -383,6 +383,102 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('The brief'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a new chat remembers the last one, and a menu changes that', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.connect();
+    final card = CharacterCard.write(
+      name: 'Ilse',
+      description: 'Age: 41. A pilot.',
+      firstMessage: 'Who are you?',
+    );
+    final id = app.model.addCharacter(card);
+    final first = app.model.startChat(id);
+    app.model.renameChat(first, 'First flight');
+    app.model.store
+      ..addMessage(
+        first,
+        1,
+        Message.user(const [MessagePart(PartKind.speech, 'Hi')]),
+      )
+      ..addMoment(first, 'Sam crashed her plane.');
+    final second = app.model.startChat(id);
+    app.model.renameChat(second, 'Years later');
+    await app.open(tester, phone);
+    await tester.tap(find.text('Years later'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Remember me?');
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(app.prompts.first, contains('Sam crashed her plane.'));
+
+    await tester.tap(find.byTooltip('Chat settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 from this chat, 1 from earlier ones'), findsOneWidget);
+    await tester.tap(find.text('What Ilse remembers'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sam crashed her plane.'), findsOneWidget);
+    await tester.tap(find.text('Carries on from'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nothing, a fresh start'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sam crashed her plane.'), findsNothing);
+    expect(app.model.store.earlierChats(second), isEmpty);
+
+    await tester.tap(find.byTooltip('Add something to This chat'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Sam came back.');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sam came back.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('notes left undone are finished when the next chat starts', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.connect();
+    app.answer = (prompt) => prompt.contains('still remember in a year')
+        ? '{"moments": ["Sam said goodbye."]}'
+        : '{}';
+    final id = app.model.addCharacter(starter);
+    final first = app.model.startChat(id);
+    app.model.store
+      ..addMessage(
+        first,
+        1,
+        Message.user(const [MessagePart(PartKind.speech, 'Bye')]),
+      )
+      ..addMessage(first, 1, Message.character(['Bye.']));
+    final second = app.model.startChat(id);
+    for (var i = 0; i < 15; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      earlierMoments(app.model.store, second).single.text,
+      'Sam said goodbye.',
+    );
+  });
+
+  test('only cards for your own model are read without asking', () async {
+    final app = TestApp();
+    app.model.store.setSetting('reads_new_cards', '');
+    expect(app.model.readsNewCards, isFalse);
+    await app.connect();
+    expect(app.model.readsNewCards, isTrue);
+    await app.model.connect(
+      ModelConnection(address: Uri.parse('https://api.test/v1'), model: 'a'),
+    );
+    expect(app.model.readsNewCards, isFalse);
+    app.model.readsNewCards = true;
+    expect(app.model.readsNewCards, isTrue);
   });
 
   testWidgets('choices are still there after a restart', (tester) async {

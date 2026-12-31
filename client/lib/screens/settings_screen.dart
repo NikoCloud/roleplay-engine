@@ -210,10 +210,31 @@ class ReplyControls extends StatelessWidget {
           title: const Text('Keep track of the story'),
           subtitle: const Text(
             'After each reply, the model notes places, clothes, things and '
-            'feelings. That is two more short requests per reply.',
+            'feelings, and moments worth remembering. That is three more '
+            'short requests per reply.',
           ),
           value: app.keepsTrack,
           onChanged: (value) => app.keepsTrack = value,
+        ),
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+          title: const Text('Remember earlier chats'),
+          subtitle: const Text(
+            'A new chat carries on from the last one with that character. '
+            'Each chat can change that in its own menu.',
+          ),
+          value: app.remembersEarlier,
+          onChanged: (value) => app.remembersEarlier = value,
+        ),
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+          title: const Text('Read new cards right away'),
+          subtitle: const Text(
+            'The model sorts each imported card into a character sheet, in '
+            'about 20 short requests.',
+          ),
+          value: app.readsNewCards,
+          onChanged: (value) => app.readsNewCards = value,
         ),
         SettingSlider(
           label: 'Creativity',

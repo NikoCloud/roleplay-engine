@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -141,6 +142,27 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether characters take what happened along to later chats.
+  late bool _remembersEarlier = store.setting('remembers_earlier') != 'no';
+  bool get remembersEarlier => _remembersEarlier;
+  set remembersEarlier(bool value) {
+    _remembersEarlier = value;
+    store.setSetting('remembers_earlier', value ? 'yes' : 'no');
+    notifyListeners();
+  }
+
+  /// Whether new cards are read right away. Until the user decides, that's
+  /// only for the user's own model, because a service may charge for it.
+  bool get readsNewCards => switch (store.setting('reads_new_cards')) {
+    'yes' => true,
+    'no' => false,
+    _ => connection != null && isPrivateHost(connection!.address.host),
+  };
+  set readsNewCards(bool value) {
+    store.setSetting('reads_new_cards', value ? 'yes' : 'no');
+    notifyListeners();
+  }
+
   List<Persona> get personas => _personas;
   int get personaIndex => _persona;
   Persona get persona => _personas[_persona];
@@ -191,6 +213,9 @@ class AppModel extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    for (final chat in [..._finishing.keys]) {
+      leaveNotes(chat);
+    }
     for (final id in [..._readers.keys]) {
       stopReading(id);
     }
@@ -251,6 +276,17 @@ class AppModel extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
+  /// Reads cards that just came in, one after another.
+  Future<void> readNewCards(List<int> ids) async {
+    if (!readsNewCards) return;
+    for (final id in ids) {
+      if (_closed) return;
+      // It may have been deleted while the others were read.
+      if (!store.characters().any((info) => info.id == id)) continue;
+      await readCharacter(id);
+    }
+  }
+
   void stopReading(int id) {
     _readers.remove(id)?.stop();
     if (!_closed) notifyListeners();
@@ -271,6 +307,9 @@ class AppModel extends ChangeNotifier {
   }
 
   void deleteCharacter(int id) {
+    for (final chat in store.chats()) {
+      if (chat.characterId == id) leaveNotes(chat.id);
+    }
     stopReading(id);
     _profiles.remove(id);
     store.deleteCharacter(id);
@@ -279,16 +318,62 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  int startChat(int characterId) {
+  /// Starts a chat that remembers the one played last.
+  int startChat(int characterId, {int opening = 0}) {
+    final last = store.lastPlayed(characterId);
     final id = store.startChat(
       characterId,
       greetings: card(characterId).greetings,
+      opening: opening,
+      remembers: last,
     );
+    if (last != null) unawaited(_finishNotes(last, characterId));
     notifyListeners();
     return id;
   }
 
+  /// Notes for a chat that was left before they were done, by chat.
+  final _finishing = <int, ChatSession>{};
+
+  /// The end of a chat matters most to the next one, so it isn't skipped.
+  Future<void> _finishNotes(int chatId, int characterId) async {
+    if (_finishing.containsKey(chatId)) return;
+    final chat = _finishing[chatId] = ChatSession(
+      store: store,
+      chatId: chatId,
+      card: card(characterId),
+      connection: () => connection,
+      persona: () => persona,
+      profile: () => profile(characterId),
+      keepsTrack: () => keepsTrack,
+      client: client,
+    );
+    await chat.finishNotes();
+    if (_finishing[chatId] == chat) leaveNotes(chatId);
+  }
+
+  /// Stops them, because the chat is being opened or deleted.
+  void leaveNotes(int chatId) => _finishing.remove(chatId)?.close();
+
+  void setRemembered(int chatId, int? earlier) {
+    store.setRemembered(chatId, earlier);
+    notifyListeners();
+  }
+
+  /// Changes [old], adds a moment, or removes it when [text] is empty.
+  void changeMoment(int chatId, Moment? old, String text) {
+    if (old == null) {
+      if (text.isNotEmpty) store.addMoment(chatId, text);
+    } else if (text.isEmpty) {
+      store.deleteMoment(old.id);
+    } else {
+      store.changeMoment(old.id, text);
+    }
+    notifyListeners();
+  }
+
   void deleteChat(int id) {
+    leaveNotes(id);
     store.deleteChat(id);
     notifyListeners();
   }

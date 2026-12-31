@@ -15,6 +15,7 @@ class TurnLogScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final shown = {for (final message in chat.messages) message.id: message};
     final jobs = chat.jobs.reversed.toList();
+    final remembered = chat.store.moments(chat.chatId);
     return Theme(
       data: theme,
       child: Scaffold(
@@ -39,6 +40,13 @@ class TurnLogScreen extends StatelessWidget {
                       itemBuilder: (context, index) => _Job(
                         jobs[index],
                         card: chat.card,
+                        remembered: remembered
+                            .where(
+                              (moment) =>
+                                  moment.messageId == jobs[index].messageId &&
+                                  moment.print == jobs[index].print,
+                            )
+                            .toList(),
                         // A heading wherever the next reply begins.
                         about:
                             index == 0 ||
@@ -58,16 +66,25 @@ class TurnLogScreen extends StatelessWidget {
 }
 
 class _Job extends StatelessWidget {
-  const _Job(this.job, {required this.card, this.about});
+  const _Job(
+    this.job, {
+    required this.card,
+    required this.remembered,
+    this.about,
+  });
 
   final JobRecord job;
   final CharacterCard card;
+  final List<Moment> remembered;
   final String? about;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final writing = job.name == ChatSession.replyJob;
+    final remembers = storyJobs.any(
+      (known) => known.name == job.name && known.remembers,
+    );
     final title = writing
         ? 'Reply'
         : storyJobs
@@ -80,6 +97,8 @@ class _Job extends StatelessWidget {
       JobStatus.failed => writing ? 'cut off' : "didn't work, nothing changed",
       JobStatus.stopped => 'stopped, done next time',
       JobStatus.done when writing => job.got.toLowerCase(),
+      JobStatus.done when remembers =>
+        remembered.isEmpty ? 'nothing new' : '${remembered.length} new',
       JobStatus.done when job.changes.isEmpty => 'nothing changed',
       JobStatus.done => '${job.changes.length} changed',
     };
@@ -112,6 +131,9 @@ class _Job extends StatelessWidget {
           ),
           children: [
             FactList(job.changes, card: card),
+            if (remembers)
+              for (final moment in remembered)
+                ListTile(title: Text(moment.text)),
             if (job.sent.isNotEmpty)
               _Words(writing ? 'The brief' : 'What it was asked', job.sent),
             if (job.got.isNotEmpty && !writing)

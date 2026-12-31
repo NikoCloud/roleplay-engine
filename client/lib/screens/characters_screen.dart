@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:engine/engine.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -39,13 +41,16 @@ class _CharactersScreenState extends State<CharactersScreen> {
       return;
     }
     final problems = <String>[];
+    final added = <int>[];
     for (final file in files) {
       String? problem;
       try {
         if (await file.length() > 40 * 1024 * 1024) {
           problem = 'That file is too big to be a character card.';
         } else {
-          app.addCharacter(CharacterCard.fromBytes(await file.readAsBytes()));
+          added.add(
+            app.addCharacter(CharacterCard.fromBytes(await file.readAsBytes())),
+          );
         }
       } on CardException catch (error) {
         problem = error.message;
@@ -56,6 +61,7 @@ class _CharactersScreenState extends State<CharactersScreen> {
         problems.add(files.length == 1 ? problem : '${file.name}: $problem');
       }
     }
+    unawaited(app.readNewCards(added));
     if (problems.isNotEmpty) {
       messenger.showSnackBar(
         SnackBar(
@@ -180,7 +186,10 @@ class _Empty extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             TextButton(
-              onPressed: () => AppScope.of(context).addCharacter(starter),
+              onPressed: () {
+                final app = AppScope.of(context);
+                unawaited(app.readNewCards([app.addCharacter(starter)]));
+              },
               child: Text('Meet ${starter.name}, a starter character'),
             ),
           ],
