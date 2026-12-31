@@ -237,6 +237,80 @@ void main() {
     );
   });
 
+  testWidgets('presets, text rules and quick buttons work in a chat', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.connect();
+    final chat = app.model.startChat(app.model.addCharacter(starter));
+    await app.open(tester, phone);
+    Future<void> back() async {
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+
+    await choose(tester, find.text('Settings'));
+    await choose(tester, find.text('Presets'));
+    await choose(tester, find.text('New preset'));
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Poet');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'How to write'),
+      'Write in rhyme.',
+    );
+    await choose(tester, find.text('Its own reply settings'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(app.model.preset, isNull);
+    await back();
+
+    await choose(tester, find.text('Text rules'));
+    await choose(tester, find.text('New rule'));
+    await tester.enterText(find.widgetWithText(TextField, 'Find'), 'tea');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Replace with'),
+      'Coffee',
+    );
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('tea → Coffee'), findsOneWidget);
+    await back();
+
+    await choose(tester, find.text('Quick buttons'));
+    await choose(tester, find.text('New button'));
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Throw');
+    await tester.tap(find.text('Action'));
+    await tester.enterText(
+      find.byType(TextField).last,
+      'throws {{roll:1d1}} die',
+    );
+    await choose(tester, find.text('Send it right away'));
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await back();
+
+    await choose(tester, find.text('Chats'));
+    await choose(tester, find.text(starter.name));
+    await choose(tester, find.byTooltip('Chat settings'));
+    await choose(tester, find.text('Preset'));
+    await choose(tester, find.text('Poet'));
+    expect(app.model.presetFor(chat)?.name, 'Poet');
+    await tester.tapAt(const Offset(5, 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Throw'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(app.prompts.first, contains('Write in rhyme.'));
+    expect(app.prompts.first, contains('*throws 1 die*'));
+    expect(find.textContaining('Coffee?'), findsOneWidget);
+    expect(app.model.store.messages(chat).last.reply, contains('Tea?'));
+    expect(app.prompts.join(), isNot(contains('Coffee')));
+
+    // All of it is still there the next time.
+    final again = AppModel(store: app.model.store, vault: app.vault);
+    expect(again.presetFor(chat)?.instructions, 'Write in rhyme.');
+    expect(again.rules.single.replace, 'Coffee');
+    expect(again.quickButtons.single.sends, isTrue);
+  });
+
   testWidgets('thinking shows only when asked for', (tester) async {
     final app = TestApp();
     await app.connect();

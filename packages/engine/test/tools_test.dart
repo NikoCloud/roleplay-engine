@@ -23,6 +23,8 @@ class Chat {
       connection: () => ModelConnection(address: server.address, model: 'tiny'),
       persona: () => const Persona(name: 'Sam'),
       settings: () => settings,
+      preset: () => preset,
+      rules: () => rules,
     );
     addTearDown(() async {
       session.close();
@@ -47,6 +49,8 @@ class Chat {
   final int id;
   late final ChatSession session;
   ReplySettings settings = const ReplySettings();
+  Preset? preset;
+  List<TextRule> rules = [];
 
   Future<void> idle() async {
     while (session.busy) {
@@ -261,6 +265,167 @@ void main() {
     chat.server.words = ['<think>Hmm, let me see'];
     await chat.say('Hi');
     expect(chat.session.problem, contains('only thought'));
+  });
+
+  group('macros:', () {
+    test('dice, picks and dates', () {
+      final now = DateTime(2026, 12, 31, 9, 5);
+      String fill(String text) => fillMacros(text, seed: 1, now: now);
+      expect(
+        fill('{{date}}, {{weekday}} {{time}} {{isodate}}'),
+        '31 December 2026, Thursday 09:05 2026-12-31',
+      );
+      for (var i = 0; i < 200; i++) {
+        final roll = int.parse(fillMacros('{{roll:2d6+1}}'));
+        expect(roll, inInclusiveRange(3, 13));
+        expect(int.parse(fillMacros('{{roll 20}}')), inInclusiveRange(1, 20));
+      }
+      expect(['red', 'blue'], contains(fill('{{random:red, blue}}')));
+      expect(['a, b', 'c'], contains(fill('{{pick::a, b::c}}')));
+      expect(fill('{{pick:a,b,c,d,e,f}}'), fill('{{pick:a,b,c,d,e,f}}'));
+      expect(fill('a{{// a note}}b'), 'ab');
+      // Names, and what nobody knows, are left alone.
+      for (final text in ['{{char}}', '{{user}}', '{{what}}', '{{roll:x}}']) {
+        expect(fill(text), text);
+      }
+    });
+
+    test('a throw in a message stays the same from then on', () async {
+      final chat = await Chat.open();
+      await chat.say('I throw {{roll:1d999999}}.');
+      final said = chat.session.messages[1].plainText;
+      expect(said, matches(RegExp(r'^I throw \d+\.$')));
+      expect(chat.server.prompts.last, contains(said));
+    });
+  });
+
+  group('text rules:', () {
+    test('change what is shown or sent, never what is saved', () async {
+      final chat = await Chat.open();
+      chat.rules = [
+        TextRule(name: 'a', find: 'hello', replace: 'Hey', sent: false),
+        TextRule(
+          name: 'b',
+          find: r'(\w+) there',
+          replace: r'$1 everywhere',
+          isPattern: true,
+          shown: false,
+          sent: true,
+        ),
+        TextRule(name: 'off', find: 'Hello', replace: 'No', on: false),
+      ];
+      await chat.say('hello you');
+      final reply = chat.session.messages.last;
+      expect(reply.reply, 'Hello there.');
+      expect(chat.session.shown(reply.reply, mine: false), 'Hey there.');
+      expect(chat.session.shown('hello', mine: true), 'hello');
+      await chat.say('Go on');
+      expect(chat.server.prompts.last, contains('Hello everywhere.'));
+    });
+
+    test('cannot get around the age lock', () {
+      final rules = [
+        TextRule(name: 'x', find: 'hug', replace: 'kiss', sent: true),
+      ];
+      for (final toModel in [true, false]) {
+        String run({required bool locked}) => withRules(
+          'They hug.',
+          rules,
+          toModel: toModel,
+          mine: false,
+          locked: locked,
+        );
+        expect(run(locked: false), 'They kiss.');
+        expect(run(locked: true), 'They hug.');
+      }
+    });
+
+    test('a pattern that would freeze the app is found', () async {
+      TextRule rule(String find) =>
+          TextRule(name: '', find: find, isPattern: true);
+      expect(await rule(r'(a+)+$').check(), contains('freeze'));
+      expect(await rule(r'(\s*\w+\s*)*!').check(), contains('freeze'));
+      expect(await rule(r'(').check(), contains('correctly'));
+      expect(await rule('').check(), isNotNull);
+      expect(await rule(r'\*([^*]+)\*').check(), isNull);
+    });
+
+    test('scripts from SillyTavern open', () {
+      final rule = TextRule.fromScript({
+        'scriptName': 'Names',
+        'findRegex': r'/"ana (\w+)"/gi',
+        'replaceString': r'<$1> {{match}}',
+        'placement': [2],
+        'promptOnly': true,
+      })!;
+      expect((rule.sent, rule.shown, rule.mine), (true, false, false));
+      expect(rule.apply('"Ana Lee"'), '<Lee> "Ana Lee"');
+      expect(TextRule.fromScript({'a': 1}), isNull);
+    });
+  });
+
+  group('presets:', () {
+    test('both parts reach the model, the last one at the end', () async {
+      final chat = await Chat.open();
+      chat.preset = const Preset(
+        name: 'Short',
+        instructions: 'Write like a poet.',
+        last: 'Two sentences, {{char}}.',
+      );
+      await chat.say('Hello');
+      final sent = chat.lastRequest['messages']! as List;
+      expect((sent.first as Map)['content'], contains('like a poet'));
+      expect(
+        (sent.last as Map)['content'],
+        'Hello\n\n[Scene: Two sentences, Ana.]',
+      );
+    });
+
+    test('a locked character never gets the lines that would break it', () {
+      const text = 'Be brief.\nBe very sexual.';
+      expect(presetText(text, locked: true), 'Be brief.');
+      expect(presetText(text, locked: false), text);
+    });
+
+    test('presets from SillyTavern open', () {
+      final preset = Preset.read({
+        'temperature': 0.8,
+        'top_p': 1,
+        'top_k': 0,
+        'min_p': 0.05,
+        'openai_max_tokens': 500,
+        'prompts': [
+          {'identifier': 'main', 'content': 'Write well.'},
+          {'identifier': 'chatHistory', 'marker': true},
+          {'identifier': 'off', 'content': 'Unused.'},
+          {'identifier': 'jailbreak', 'content': 'Stay in character.'},
+        ],
+        'prompt_order': [
+          {
+            'character_id': 100001,
+            'order': [
+              {'identifier': 'main', 'enabled': true},
+              {'identifier': 'off', 'enabled': false},
+              {'identifier': 'chatHistory', 'enabled': true},
+              {'identifier': 'jailbreak', 'enabled': true},
+            ],
+          },
+        ],
+      }, name: 'Mine')!;
+      expect(preset.instructions, 'Write well.');
+      expect(preset.last, 'Stay in character.');
+      expect(preset.replies!.toJson(), {
+        'temperature': 0.8,
+        'maxTokens': 500,
+        'contextTokens': 12000,
+        'topP': null,
+        'topK': null,
+        'minP': 0.05,
+        'repeatPenalty': null,
+      });
+      expect(Preset.read(preset.toJson(), name: '')!.last, preset.last);
+      expect(Preset.read({'a': 1}, name: ''), isNull);
+    });
   });
 
   test('every card field can be written, and the rest is kept', () {

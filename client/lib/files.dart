@@ -111,3 +111,25 @@ Future<void> shareJson(
     );
   }
 }
+
+/// Lets the user pick JSON files, by their names without the ending.
+Future<List<({String name, Object? json})>> pickJson(
+  BuildContext context,
+  String label,
+) async => [
+  for (final file in await pickFiles(
+    context,
+    label: label,
+    endings: ['json'],
+    types: ['application/json', 'application/octet-stream'],
+    several: true,
+  ))
+    (
+      name: file.name.replaceAll(RegExp(r'\.json$'), ''),
+      json: jsonOf(file.bytes),
+    ),
+];
+
+/// A short message at the bottom.
+void say(BuildContext context, String text) =>
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));

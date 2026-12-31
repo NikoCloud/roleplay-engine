@@ -7,6 +7,7 @@ import 'attachment.dart';
 import 'card.dart';
 import 'facts.dart';
 import 'lorebook.dart';
+import 'macros.dart';
 import 'message_part.dart';
 import 'moments.dart';
 import 'save_file.dart';
@@ -452,6 +453,8 @@ class StoryStore {
     List<Moment> brought = const [],
   }) {
     late int id;
+    // Dice in an opening are thrown once, when its story starts.
+    final openings = [for (final text in greetings) fillMacros(text)];
     _together(() {
       _db.execute('INSERT INTO chats(character_id, used) VALUES(?, ?)', [
         characterId,
@@ -463,7 +466,7 @@ class StoryStore {
       if (greetings.isNotEmpty) {
         _db.execute('INSERT INTO messages(chat_id, body) VALUES(?, ?)', [
           id,
-          Message.character(greetings, active: opening)._body,
+          Message.character(openings, active: opening)._body,
         ]);
       }
     });

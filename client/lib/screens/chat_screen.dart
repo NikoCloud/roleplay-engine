@@ -16,6 +16,7 @@ import 'memory_screen.dart';
 import 'models_screen.dart';
 import 'personality_screen.dart';
 import 'personas_screen.dart';
+import 'presets_screen.dart';
 import 'settings_screen.dart';
 import 'turn_log_screen.dart';
 
@@ -87,7 +88,9 @@ class _ChatState extends State<_Chat> {
       card: _app.card(widget.characterId),
       connection: () => _app.connectionFor(widget.chatId),
       persona: () => _app.persona,
-      settings: () => _app.replies,
+      settings: () => _app.repliesFor(widget.chatId),
+      preset: () => _app.presetFor(widget.chatId),
+      rules: () => _app.rules,
       profile: () => _app.profile(widget.characterId),
       keepsTrack: () => _app.keepsTrack,
       lore: () => _app.loreOf(widget.characterId),
@@ -204,6 +207,14 @@ class _ChatState extends State<_Chat> {
           ),
         ),
       );
+  }
+
+  void _press(QuickButton button) {
+    if (!button.sends) {
+      setState(() => _text.load([..._text.parts, ...button.parts]));
+    } else if (_chat.send(button.parts)) {
+      _toBottom();
+    }
   }
 
   Future<void> _attach({required bool pictures}) async {
@@ -340,22 +351,23 @@ class _ChatState extends State<_Chat> {
           fromUser: message.fromUser,
           onOptions: () => _options(message),
           child: rewriting
-              ? _Reply(_chat.draft!)
+              ? _Reply(_chat.shown(_chat.draft!, mine: false))
               : message.fromUser
               ? Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (message.files.isNotEmpty) SentFiles(message.files),
-                    if (message.parts.isNotEmpty) _UserText(message.parts),
+                    if (message.parts.isNotEmpty)
+                      _UserText([
+                        for (final part in message.parts)
+                          MessagePart(
+                            part.kind,
+                            _chat.shown(part.text, mine: true),
+                          ),
+                      ]),
                   ],
                 )
-              : _Reply(
-                  fillNames(
-                    message.reply,
-                    _chat.card.name,
-                    _app.persona.nameOr,
-                  ),
-                ),
+              : _Reply(_chat.shown(message.reply, mine: false)),
         ),
         if (last && !message.fromUser && !_working) _versions(message),
       ],
@@ -530,7 +542,12 @@ class _ChatState extends State<_Chat> {
                                       alignment: Alignment.centerLeft,
                                       child: _Bubble(
                                         fromUser: false,
-                                        child: _Reply(_chat.draft!),
+                                        child: _Reply(
+                                          _chat.shown(
+                                            _chat.draft!,
+                                            mine: false,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -605,6 +622,23 @@ class _ChatState extends State<_Chat> {
               WaitingFiles(
                 files: _files,
                 onRemove: (file) => setState(() => _files.remove(file)),
+              ),
+            if (_app.quickButtons.isNotEmpty)
+              SizedBox(
+                height: 48,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final button in _app.quickButtons)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ActionChip(
+                          label: Text(button.name),
+                          onPressed: _working ? null : () => _press(button),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             KindButtons(controller: _text),
             const SizedBox(height: 8),
@@ -1028,28 +1062,56 @@ class _ChatPanel extends StatelessWidget {
       openConnect(context);
       return;
     }
-    final picked = app.store.chatSettings(chat.chatId)['model'];
-    final own = app.models.any((model) => model.id == picked);
-    void pick(String? id) => app.setChatSetting(chat.chatId, 'model', id);
+    _pick(
+      context,
+      app,
+      'model',
+      same: app.connection!.model,
+      options: [
+        for (final model in app.models)
+          (model.id, '${model.model}, ${model.address.host}'),
+      ],
+      all: ('All models', () => openModels(context)),
+    );
+  }
+
+  void _pickPreset(BuildContext context, AppModel app) => app.presets.isEmpty
+      ? openPresets(context)
+      : _pick(
+          context,
+          app,
+          'preset',
+          same: app.preset?.name ?? 'none',
+          options: [
+            ('none', 'None'),
+            for (final preset in app.presets) (preset.id, preset.name),
+          ],
+          all: ('All presets', () => openPresets(context)),
+        );
+
+  /// Lets this chat use something else than the rest of the app.
+  void _pick(
+    BuildContext context,
+    AppModel app,
+    String setting, {
+    required String same,
+    required List<(String, String)> options,
+    required (String, VoidCallback) all,
+  }) {
+    final picked = app.store.chatSettings(chat.chatId)[setting];
+    final own = options.any((option) => option.$1 == picked);
+    void pick(String? id) => app.setChatSetting(chat.chatId, setting, id);
+    IconData mark(bool on) =>
+        on ? Icons.radio_button_checked : Icons.radio_button_off;
     showChoices(context, [
       (
-        icon: own ? Icons.radio_button_off : Icons.radio_button_checked,
-        name: 'Same as the app (${app.connection!.model})',
+        icon: mark(!own),
+        name: 'Same as the app ($same)',
         action: () => pick(null),
       ),
-      for (final model in app.models)
-        (
-          icon: model.id == picked
-              ? Icons.radio_button_checked
-              : Icons.radio_button_off,
-          name: '${model.model}, ${model.address.host}',
-          action: () => pick(model.id),
-        ),
-      (
-        icon: Icons.settings_outlined,
-        name: 'All models',
-        action: () => openModels(context),
-      ),
+      for (final (id, name) in options)
+        (icon: mark(id == picked), name: name, action: () => pick(id)),
+      (icon: Icons.settings_outlined, name: all.$1, action: all.$2),
     ]);
   }
 
@@ -1089,6 +1151,13 @@ class _ChatPanel extends StatelessWidget {
                 app.connectionFor(chat.chatId)?.model ?? 'Not connected',
               ),
               onTap: () => _pickModel(context, app),
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.edit_note),
+              title: const Text('Preset'),
+              subtitle: Text(app.presetFor(chat.chatId)?.name ?? 'None'),
+              onTap: () => _pickPreset(context, app),
             ),
             ListTile(
               contentPadding: sides,
@@ -1151,8 +1220,8 @@ class _ChatPanel extends StatelessWidget {
             const LookControls(),
             const SizedBox(height: 12),
             ReplyControls(
-              now: app.replies,
-              onChange: (value) => app.replies = value,
+              now: app.repliesFor(chat.chatId),
+              onChange: (value) => app.changeReplies(chat.chatId, value),
             ),
             const ModelJobControls(),
           ],

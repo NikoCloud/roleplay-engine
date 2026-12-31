@@ -9,6 +9,9 @@ import '../widgets/items_page.dart';
 import 'lorebooks_screen.dart';
 import 'models_screen.dart';
 import 'personas_screen.dart';
+import 'presets_screen.dart';
+import 'quick_buttons_screen.dart';
+import 'rules_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -24,42 +27,47 @@ class SettingsScreen extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 32),
           children: [
             const ScreenTitle('Settings'),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-              leading: const Icon(Icons.memory),
-              title: const Text('Models'),
-              subtitle: Text(
-                connection == null
-                    ? 'Not connected'
-                    : app.models.length == 1
-                    ? connection.model
-                    : '${connection.model}, and ${app.models.length - 1} more',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => openModels(context),
+            _Link(
+              Icons.memory,
+              'Models',
+              connection == null
+                  ? 'Not connected'
+                  : app.models.length == 1
+                  ? connection.model
+                  : '${connection.model}, and ${app.models.length - 1} more',
+              () => openModels(context),
             ),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-              leading: const Icon(Icons.person_outline),
-              title: const Text('Personas'),
-              subtitle: Text(
-                app.persona.name.isEmpty
-                    ? 'Tell characters who you are'
-                    : 'You are ${app.persona.name}',
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => openPersonas(context),
+            _Link(
+              Icons.person_outline,
+              'Personas',
+              app.persona.name.isEmpty
+                  ? 'Tell characters who you are'
+                  : 'You are ${app.persona.name}',
+              () => openPersonas(context),
             ),
-            ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-              leading: const Icon(Icons.menu_book_outlined),
-              title: const Text('Lorebooks'),
-              subtitle: Text(switch (app.lorebooks.length) {
-                0 => 'Facts about your worlds',
-                final count => '$count',
-              }),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => openLorebooks(context),
+            _Link(
+              Icons.menu_book_outlined,
+              'Lorebooks',
+              _count(app.lorebooks, 'Facts about your worlds'),
+              () => openLorebooks(context),
+            ),
+            _Link(
+              Icons.edit_note,
+              'Presets',
+              app.preset?.name ?? 'Your own way of writing',
+              () => openPresets(context),
+            ),
+            _Link(
+              Icons.find_replace,
+              'Text rules',
+              _count(app.rules, 'Find and replace in chats'),
+              () => openRules(context),
+            ),
+            _Link(
+              Icons.smart_button_outlined,
+              'Quick buttons',
+              _count(app.quickButtons, 'For what you write often'),
+              () => openQuickButtons(context),
             ),
             const _Heading('Appearance'),
             Padding(
@@ -89,6 +97,29 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+String _count(List<Object?> list, String none) =>
+    list.isEmpty ? none : '${list.length} saved';
+
+/// A line that opens another page.
+class _Link extends StatelessWidget {
+  const _Link(this.icon, this.title, this.now, this.open);
+
+  final IconData icon;
+  final String title;
+  final String now;
+  final VoidCallback open;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+    leading: Icon(icon),
+    title: Text(title),
+    subtitle: Text(now, maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: open,
+  );
 }
 
 class _Heading extends StatelessWidget {

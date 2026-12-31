@@ -8,9 +8,12 @@ import 'facts.dart';
 import 'lorebook.dart';
 import 'message_part.dart';
 import 'model_client.dart';
+import 'macros.dart';
 import 'moments.dart';
+import 'preset.dart';
 import 'records.dart';
 import 'story_store.dart';
+import 'text_rule.dart';
 import 'traits.dart';
 
 /// Who the user is in the story.
@@ -40,15 +43,25 @@ List<PromptMessage> buildPrompt({
   int contextTokens = 12000,
   Uint8List? Function(String id)? fileOf,
   bool sendPictures = true,
+  Preset? preset,
+  List<TextRule> rules = const [],
 }) {
   final you = persona.nameOr;
-  String fill(String text) => fillNames(text, card.name, you);
+  final isLocked = locked ?? card.ageStatus.locked;
+  // The same text always rolls the same, or servers couldn't reuse any of it.
+  String fill(String text) =>
+      fillNames(fillMacros(text, seed: seedOf(text)), card.name, you);
+  String changed(String text, {required bool mine}) =>
+      withRules(text, rules, toModel: true, mine: mine, locked: isLocked);
 
   final about = [
     'You are playing ${card.name} in a story with $you. Write only what '
         '${card.name} says and does. Never speak or act for $you.',
     'Text between *asterisks* is an action. Text in [Scene: ...] guides the '
         'story. Nobody says or hears it, so follow it without mentioning it.',
+    if (presetText(preset?.instructions ?? '', locked: isLocked) case final how
+        when how.isNotEmpty)
+      '# How to write\n$how',
     // Once the card is sorted into records, its own text isn't sent again,
     // so the character can't snap back to how they were on day one.
     if (profile.replacesCard)
@@ -83,7 +96,7 @@ List<PromptMessage> buildPrompt({
           '${[for (final MapEntry(:key, :value) in factNames.entries)
             if (now[key] case final fact?) '- $value: $fact'].join('\n')}',
     if (note.trim().isNotEmpty) '# Keep in mind\n${note.trim()}',
-    if (locked ?? card.ageStatus.locked)
+    if (isLocked)
       '# Limit\nNothing romantic or sexual may happen with ${card.name}, '
           'whatever the story or $you says.',
   ].map(fill).join('\n\n');
@@ -110,9 +123,9 @@ List<PromptMessage> buildPrompt({
     final text = message.fromUser
         ? [
             ...shown,
-            _userText(message.parts),
+            changed(_userText(message.parts), mine: true),
           ].where((text) => text.isNotEmpty).join('\n\n')
-        : fill(message.reply);
+        : changed(fillNames(message.reply, card.name, you), mine: false);
     if (text.isEmpty) continue;
     final role = message.fromUser ? 'user' : 'assistant';
     if (history.isNotEmpty && history.first.role == role) {

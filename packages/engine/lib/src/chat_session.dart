@@ -5,12 +5,15 @@ import 'attachment.dart';
 import 'card.dart';
 import 'facts.dart';
 import 'lorebook.dart';
+import 'macros.dart';
 import 'message_part.dart';
 import 'model_client.dart';
 import 'moments.dart';
+import 'preset.dart';
 import 'prompt.dart';
 import 'question.dart';
 import 'story_store.dart';
+import 'text_rule.dart';
 import 'traits.dart';
 import 'turn_jobs.dart';
 
@@ -28,6 +31,8 @@ class ChatSession {
     this.profile = _noProfile,
     this.keepsTrack = _no,
     this.lore = _noLore,
+    this.preset = _noPreset,
+    this.rules = _noRules,
     ModelClient? client,
   }) : _client = client ?? ModelClient() {
     messages = store.messages(chatId);
@@ -50,8 +55,16 @@ class ChatSession {
   /// The entries of every lorebook in use besides the card's own.
   final List<LoreEntry> Function() lore;
 
+  /// The saved instructions in use, if any.
+  final Preset? Function() preset;
+
+  /// What to change on the way to the screen and to the model.
+  final List<TextRule> Function() rules;
+
   final ModelClient _client;
 
+  static Preset? _noPreset() => null;
+  static List<TextRule> _noRules() => const [];
   static List<LoreEntry> _noLore() => const [];
   static Profile _noProfile() => const Profile();
   static bool _no() => false;
@@ -119,6 +132,29 @@ class ChatSession {
   bool get locked =>
       card.ageStatus.locked || _personaAge == AgeStatus.minor || _loreLocks;
 
+  /// How a message looks after the user's own rules.
+  String shown(String text, {required bool mine}) {
+    final you = persona().nameOr;
+    final now = rules();
+    if (now.isEmpty) return fillNames(text, card.name, you);
+    // The same messages are drawn again for every word of a reply.
+    if (!identical(now, _shownBy) || _shown.length > 500) {
+      _shown.clear();
+      _shownBy = now;
+    }
+    final locked = this.locked;
+    return _shown[(text, you, mine, locked)] ??= withRules(
+      fillNames(text, card.name, you),
+      now,
+      toModel: false,
+      mine: mine,
+      locked: locked,
+    );
+  }
+
+  final _shown = <(String, String, bool, bool), String>{};
+  List<TextRule>? _shownBy;
+
   /// Whether a lorebook says the character is under 18.
   bool get _loreLocks {
     final entries = lore();
@@ -141,7 +177,15 @@ class ChatSession {
   List<LoreEntry>? _checkedLore;
   bool _loreSaysMinor = false;
 
-  AgeStatus get _personaAge => ageStatusOf(persona().about);
+  AgeStatus get _personaAge {
+    final about = persona().about;
+    if (about == _checkedAbout) return _aboutAge;
+    _checkedAbout = about;
+    return _aboutAge = ageStatusOf(about);
+  }
+
+  String? _checkedAbout;
+  AgeStatus _aboutAge = AgeStatus.unclear;
 
   /// Whether the character still owes an answer to something they noticed.
   bool get awaitingReply =>
@@ -153,13 +197,17 @@ class ChatSession {
   /// Returns false when the message was turned away and should be kept.
   bool send(List<MessagePart> parts, {List<NewFile> files = const []}) {
     if (busy || parts.isEmpty && files.isEmpty) return false;
-    if (!_allowed(parts, files)) return false;
+    // Dice are thrown once, and the story remembers how they fell.
+    final filled = [
+      for (final part in parts) MessagePart(part.kind, fillMacros(part.text)),
+    ];
+    if (!_allowed(filled, files)) return false;
     _turn = store.nextTurn(chatId);
     store.addMessage(
       chatId,
       _turn,
       Message.user(
-        parts,
+        filled,
         files: [for (final file in files) store.addFile(file)],
       ),
     );
@@ -352,6 +400,7 @@ class ChatSession {
   void _ask(ModelConnection model) {
     _stopJobs();
     final base = _base;
+    final last = presetText(preset()?.last ?? '', locked: locked);
     var prompt = _prompt(
       rewriting == null || base != null
           ? messages
@@ -362,6 +411,12 @@ class ChatSession {
         prompt,
         '[Scene: ${card.name} carries on from exactly where that stopped. '
         'Write only what comes next.]',
+      );
+    }
+    if (last.isNotEmpty) {
+      prompt = _asking(
+        prompt,
+        '[Scene: ${fillNames(fillMacros(last, seed: seedOf(last)), card.name, persona().nameOr)}]',
       );
     }
     _brief = prompt.first.content;
@@ -667,6 +722,8 @@ class ChatSession {
             ], recent),
       contextTokens: settings().contextTokens,
       fileOf: store.file,
+      preset: preset(),
+      rules: rules(),
       sendPictures: !_blind.contains(connection()?.id),
     );
   }

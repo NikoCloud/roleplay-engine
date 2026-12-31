@@ -160,6 +160,99 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<T> _savedList<T>(
+    String name,
+    T Function(Map<String, Object?> json) read,
+  ) => [
+    if (_saved(name)['list'] case final List<Object?> list)
+      for (final item in list.whereType<Map<String, Object?>>()) read(item),
+  ];
+
+  void _saveList(String name, List<Object?> list, {String? using}) {
+    store.setSetting(name, jsonEncode({'list': list, 'using': using}));
+    notifyListeners();
+  }
+
+  // Presets.
+
+  late List<Preset> _presets = _savedList('presets', Preset.fromJson);
+  late String? _preset = _saved('presets')['using'] as String?;
+  List<Preset> get presets => _presets;
+
+  /// The one for every chat that doesn't pick its own.
+  Preset? get preset => _presetWith(_preset);
+
+  Preset? _presetWith(Object? id) =>
+      _presets.where((preset) => preset.id == id).firstOrNull;
+
+  /// The preset a chat uses. It can also choose to use none.
+  Preset? presetFor(int chatId) {
+    final picked = store.chatSettings(chatId)['preset'];
+    return picked == 'none' ? null : _presetWith(picked) ?? preset;
+  }
+
+  void _savePresets(List<Preset> list, String? using) {
+    _presets = list;
+    _preset = using;
+    _saveList('presets', [
+      for (final preset in list) preset.toJson(),
+    ], using: using);
+  }
+
+  void usePreset(String? id) => _savePresets(_presets, id);
+
+  /// Changes the one with the same id, or adds it.
+  void savePreset(Preset preset, {bool isNew = false}) {
+    final known = !isNew && _presetWith(preset.id) != null;
+    _savePresets(
+      known
+          ? [for (final old in _presets) old.id == preset.id ? preset : old]
+          : [
+              ..._presets,
+              Preset.fromJson({...preset.toJson(), 'id': newId()}),
+            ],
+      _preset,
+    );
+  }
+
+  void deletePreset(String id) => _savePresets([
+    for (final preset in _presets)
+      if (preset.id != id) preset,
+  ], _preset);
+
+  /// The reply settings of a chat's preset, or the app's.
+  ReplySettings repliesFor(int chatId) => presetFor(chatId)?.replies ?? replies;
+
+  void changeReplies(int chatId, ReplySettings value) {
+    final preset = presetFor(chatId);
+    if (preset?.replies == null) {
+      replies = value;
+    } else {
+      savePreset(
+        Preset.fromJson({...preset!.toJson(), 'replies': value.toJson()}),
+      );
+    }
+  }
+
+  // Text rules and quick buttons.
+
+  late List<TextRule> _rules = _savedList('text_rules', TextRule.fromJson);
+  List<TextRule> get rules => _rules;
+  set rules(List<TextRule> value) {
+    _rules = value;
+    _saveList('text_rules', [for (final rule in value) rule.toJson()]);
+  }
+
+  late List<QuickButton> _quickButtons = _savedList(
+    'quick_buttons',
+    QuickButton.fromJson,
+  );
+  List<QuickButton> get quickButtons => _quickButtons;
+  set quickButtons(List<QuickButton> value) {
+    _quickButtons = value;
+    _saveList('quick_buttons', [for (final button in value) button.toJson()]);
+  }
+
   late List<Persona> _personas = () {
     final list = _saved('personas')['list'];
     return [
@@ -571,6 +664,36 @@ class AppModel extends ChangeNotifier {
   void chatChanged() {
     if (!_closed) notifyListeners();
   }
+}
+
+/// One of the user's own buttons above the text box.
+class QuickButton {
+  const QuickButton({
+    required this.name,
+    required this.parts,
+    this.sends = false,
+  });
+
+  factory QuickButton.fromJson(Map<String, Object?> json) => QuickButton(
+    name: json['name']! as String,
+    parts: [
+      for (final part in json['parts']! as List<Object?>)
+        MessagePart.fromJson(part! as Map<String, Object?>),
+    ],
+    sends: json['sends'] == true,
+  );
+
+  final String name;
+  final List<MessagePart> parts;
+
+  /// Whether it sends right away, instead of adding to the text box.
+  final bool sends;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'parts': [for (final part in parts) part.toJson()],
+    'sends': sends,
+  };
 }
 
 /// Tells things apart that have no number of their own.
