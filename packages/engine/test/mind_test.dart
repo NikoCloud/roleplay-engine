@@ -316,6 +316,52 @@ void main() {
       expect(last.sent, contains('And you?'));
     });
 
+    test('the key is in no prompt, log, story file, export or error', () async {
+      const key = 'test-key-93417';
+      final folder = Directory.systemTemp.createTempSync('key_test');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final path = '${folder.path}/story.db';
+      final kept = StoryStore.open(path);
+      final id = kept.startChat(
+        kept.addCharacter(mara),
+        greetings: mara.greetings,
+      );
+      final talk = ChatSession(
+        store: kept,
+        chatId: id,
+        card: mara,
+        connection: () =>
+            ModelConnection(address: model.address, model: 'tiny', key: key),
+        persona: () => const Persona(name: 'Sam'),
+        profile: () => profile,
+        keepsTrack: () => true,
+        client: ModelClient(),
+      )..send(const [MessagePart(PartKind.speech, 'Hi.')]);
+      await until(() => !talk.busy && talk.working == null);
+      final out = SaveExport(kept.saveFile(kept.addSave(id)), user: 'Sam');
+      final log = [
+        for (final job in talk.jobs) '${job.sent} ${job.got}',
+      ].join();
+      server.answer = (_) => '';
+      talk.send(const [MessagePart(PartKind.speech, 'Again.')]);
+      await until(() => !talk.busy && talk.working == null);
+      expect(talk.problem, isNotNull);
+      expect(log, contains('Mara'));
+      talk.close();
+      kept.close();
+      for (final place in [
+        ...server.prompts,
+        log,
+        talk.problem!,
+        out.conversation,
+        out.layer,
+        for (final file in folder.listSync().whereType<File>())
+          latin1.decode(file.readAsBytesSync()),
+      ]) {
+        expect(place, isNot(contains(key)));
+      }
+    });
+
     test('no job ever sees a thought', () async {
       chat.send([
         const MessagePart(PartKind.speech, 'Fine.'),
