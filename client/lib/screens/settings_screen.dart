@@ -12,6 +12,9 @@ import 'personas_screen.dart';
 import 'presets_screen.dart';
 import 'quick_buttons_screen.dart';
 import 'rules_screen.dart';
+import 'stats_screen.dart';
+import 'storage_screen.dart';
+import 'themes_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -86,12 +89,31 @@ class SettingsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const LookControls(),
+            _Link(
+              Icons.palette_outlined,
+              'Chat themes',
+              app.theme.name,
+              () => openThemes(context),
+            ),
             const _Heading('Replies'),
             ReplyControls(
               now: app.replies,
               onChange: (value) => app.replies = value,
             ),
             const ModelJobControls(),
+            const _Heading('Your stories'),
+            _Link(
+              Icons.inventory_2_outlined,
+              'Backup and storage',
+              'Keep a copy of everything, or make room',
+              () => openStorage(context),
+            ),
+            _Link(
+              Icons.insights,
+              'Statistics',
+              'What you wrote together',
+              () => openStats(context),
+            ),
           ],
         ),
       ),

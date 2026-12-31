@@ -1,11 +1,10 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:engine/engine.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../app_model.dart';
+import '../files.dart';
 import '../starters.dart';
 import '../widgets/common.dart';
 import 'character_editor.dart';
@@ -22,58 +21,67 @@ class CharactersScreen extends StatefulWidget {
 class _CharactersScreenState extends State<CharactersScreen> {
   String _search = '';
 
-  Future<void> _import() async {
+  Future<void> _importFiles() async {
+    final files = await pickFiles(
+      context,
+      label: 'Character cards and saves',
+      endings: ['png', 'json', 'jsonl', 'zip'],
+      types: [
+        'image/png',
+        'application/json',
+        'application/zip',
+        'application/octet-stream',
+      ],
+      several: true,
+    );
+    if (mounted) await _take(files);
+  }
+
+  Future<void> _importLink() async {
+    final link = await askForText(
+      context,
+      title: 'Add from a link',
+      value: '',
+      hint: "A card file, or a character's page on Chub or RisuRealm",
+      action: 'Add',
+    );
+    if (link == null || link.isEmpty || !mounted) return;
+    say(context, 'Downloading…');
+    PickedFile? file;
+    String? problem;
+    try {
+      file = await cardFromLink(link);
+    } on CardException catch (error) {
+      problem = error.message;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (problem != null) say(context, problem);
+    if (file != null) await _take([file]);
+  }
+
+  /// Adds whatever is in [files]: cards, saves or chats from another app.
+  Future<void> _take(List<PickedFile> files) async {
     final app = AppScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final List<XFile> files;
-    try {
-      files = await openFiles(
-        acceptedTypeGroups: const [
-          XTypeGroup(
-            label: 'Character cards and saves',
-            extensions: ['png', 'json', 'jsonl', 'zip'],
-            mimeTypes: [
-              'image/png',
-              'application/json',
-              'application/zip',
-              'application/octet-stream',
-            ],
-          ),
-        ],
-      );
-    } on Exception {
-      messenger.showSnackBar(
-        const SnackBar(content: Text("The file picker didn't open.")),
-      );
-      return;
-    }
     final problems = <String>[];
     final added = <int>[];
-    final saves = <({String name, Uint8List bytes})>[];
+    final saves = <PickedFile>[];
     for (final file in files) {
-      String? problem;
       try {
-        if (await file.length() > 40 * 1024 * 1024) {
-          problem = 'That file is too big to be a character card.';
+        if (SaveExport.isSave(file.bytes)) {
+          saves.add(file);
         } else {
-          final bytes = await file.readAsBytes();
-          if (SaveExport.isSave(bytes)) {
-            saves.add((name: file.name, bytes: bytes));
-          } else {
-            added.add(app.addCharacter(CharacterCard.fromBytes(bytes)));
-          }
+          added.add(app.addCharacter(CharacterCard.fromBytes(file.bytes)));
         }
       } on CardException catch (error) {
-        problem = error.message;
-      } on Exception {
-        problem = "That file couldn't be opened.";
-      }
-      if (problem != null) {
-        problems.add(files.length == 1 ? problem : '${file.name}: $problem');
+        problems.add(
+          files.length == 1 ? error.message : '${file.name}: ${error.message}',
+        );
       }
     }
     unawaited(app.readNewCards(added));
-    if (saves.isNotEmpty && mounted) {
+    if (saves.isNotEmpty) {
       try {
         final who = await takeSaves(context, saves);
         if (who != null && mounted) unawaited(openSaves(context, who));
@@ -91,6 +99,15 @@ class _CharactersScreenState extends State<CharactersScreen> {
       );
     }
   }
+
+  void _import() => showChoices(context, [
+    (
+      icon: Icons.file_open_outlined,
+      name: 'Cards or saves from files',
+      action: _importFiles,
+    ),
+    (icon: Icons.link, name: 'A card from a link', action: _importLink),
+  ]);
 
   @override
   Widget build(BuildContext context) {
@@ -135,7 +152,7 @@ class _CharactersScreenState extends State<CharactersScreen> {
             ),
           ),
         if (everyone.isEmpty)
-          SliverToBoxAdapter(child: _Empty(onImport: _import))
+          SliverToBoxAdapter(child: _Empty(onImport: _importFiles))
         else
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),

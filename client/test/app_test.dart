@@ -581,6 +581,8 @@ void main() {
       picker.files = [('a.zip', out.zip)];
       await tester.tap(find.byTooltip('Import cards'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Cards or saves from files'));
+      await tester.pumpAndSettle();
       expect(find.text('Saves with Ilse'), findsOneWidget);
       expect(find.text('First flight'), findsOneWidget);
       final there = app.model.store.characters().single.id;

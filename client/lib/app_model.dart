@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:engine/engine.dart';
@@ -7,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'chat_look.dart';
+import 'languages.dart';
 import 'look.dart';
 
 /// Where the connection and its key are kept.
@@ -41,6 +44,9 @@ class AppModel extends ChangeNotifier {
 
   final StoryStore store;
   final Vault _vault;
+
+  /// Said once, on the first screen. It's how a restore reports.
+  String? news;
   final ModelClient client;
   final ServerFinder finder;
   final _cards = <int, CharacterCard>{};
@@ -127,6 +133,131 @@ class AppModel extends ChangeNotifier {
     for (final model in models)
       if (model.id != id) model,
   ], _defaultModel);
+
+  // Backups.
+
+  /// Everything as one file, for the user to keep. The keys of models stay
+  /// here, and only where the models are goes along.
+  void backUp(String path) => store.backUp(
+    path,
+    note: jsonEncode([
+      for (final model in models)
+        {'address': '${model.address}', 'model': model.model, 'id': model.id},
+    ]),
+  );
+
+  /// How everything was before the last restore, if there was one.
+  File? get beforeRestore {
+    final place = store.path;
+    if (place == null) return null;
+    final file = File('$place.before');
+    return file.existsSync() ? file : null;
+  }
+
+  /// A new place for a backup to be checked in, next to the story file.
+  String get incoming => '${store.path}.incoming';
+
+  /// Puts the backup at [incoming] in place of everything. What's here now is
+  /// kept as [beforeRestore]. This model can't be used after that, only the
+  /// one it returns.
+  Future<AppModel> restore() async {
+    final place = store.path!;
+    final report = StoryStore.checkBackup(incoming);
+    await _tryOut(incoming);
+    backUp('$place.now');
+    dispose();
+    store.close();
+    var worked = false;
+    try {
+      File('$place.now').renameSync('$place.before');
+      // One step, so there's a whole file at any moment.
+      File(incoming).renameSync(place);
+      worked = true;
+    } on FileSystemException {
+      // The old file is still there.
+    }
+    final next = AppModel(
+      store: StoryStore.open(place),
+      vault: _vault,
+      client: client,
+      finder: finder,
+    );
+    await next.load();
+    if (!worked) {
+      return next..news = "The backup couldn't be put in place.";
+    }
+    await next._takeModels(report.note);
+    return next
+      ..news = [
+        'Restored ${report.characters} '
+            '${report.characters == 1 ? 'character' : 'characters'} and '
+            '${report.chats} ${report.chats == 1 ? 'chat' : 'chats'}.',
+        if (report.leftOut.isNotEmpty)
+          'Left out:\n${report.leftOut.take(12).join('\n')}'
+              '${report.leftOut.length > 12 ? '\nand more' : ''}',
+      ].join('\n\n');
+  }
+
+  /// Reads every setting of a backup once, so a broken one is found while
+  /// there's still a way back.
+  Future<void> _tryOut(String path) async {
+    final other = StoryStore.open(path);
+    try {
+      final trial = AppModel(store: other, vault: _vault);
+      final rules = [
+        for (final rule in trial.rules)
+          if (await rule.check() == null) rule,
+      ];
+      if (rules.length < trial.rules.length) trial.rules = rules;
+      [
+        trial.look,
+        trial.replies,
+        trial.presets,
+        trial.preset,
+        trial.themes,
+        trial.theme,
+        trial.quickButtons,
+        trial.persona,
+        trial.lorebooks,
+      ].length;
+      trial.dispose();
+    } catch (_) {
+      throw const BackupException("This backup is damaged and can't be used.");
+    } finally {
+      other.close();
+    }
+  }
+
+  /// Adds the models of a backup that aren't here yet. Their keys have to be
+  /// typed in again.
+  Future<void> _takeModels(String? note) async {
+    try {
+      final list = [
+        if (jsonDecode(note ?? '[]') case final List<Object?> list)
+          for (final item in list)
+            ModelConnection.fromJson(item! as Map<String, Object?>),
+      ];
+      final added = [
+        for (final model in list)
+          if (!models.any(
+            (known) =>
+                known.address == model.address && known.model == model.model,
+          ))
+            model,
+      ];
+      if (added.isEmpty) return;
+      await _saveModels([...models, ...added], _defaultModel);
+    } catch (_) {
+      // Without them, the user connects again.
+    }
+  }
+
+  /// Runs something on the story file, and redraws everything.
+  void clean(void Function(StoryStore store) work) {
+    work(store);
+    store.shrink();
+    notifyListeners();
+  }
 
   /// Lets a chat do something its own way. Null goes back to the app's.
   void setChatSetting(int chatId, String name, Object? value) {
@@ -232,6 +363,52 @@ class AppModel extends ChangeNotifier {
         Preset.fromJson({...preset!.toJson(), 'replies': value.toJson()}),
       );
     }
+  }
+
+  // How chats look.
+
+  late List<ChatLook> _themes = _savedList('themes', ChatLook.fromJson);
+  late String? _theme = _saved('themes')['using'] as String?;
+
+  /// The user's own ones.
+  List<ChatLook> get themes => _themes;
+
+  ChatLook? _themeWith(Object? id) => [
+    ...ChatLook.builtIn,
+    ..._themes,
+  ].where((look) => look.id == id).firstOrNull;
+
+  ChatLook get theme => _themeWith(_theme) ?? ChatLook.builtIn.first;
+
+  ChatLook themeFor(int chatId) =>
+      _themeWith(store.chatSettings(chatId)['theme']) ?? theme;
+
+  void _saveThemes(List<ChatLook> list, String? using) {
+    _themes = list;
+    _theme = using;
+    _saveList('themes', [for (final look in list) look.toJson()], using: using);
+  }
+
+  void useTheme(String id) => _saveThemes(_themes, id);
+
+  /// Changes the one with the same id, or adds it.
+  void saveTheme(ChatLook look) => _saveThemes(
+    _themes.any((old) => old.id == look.id)
+        ? [for (final old in _themes) old.id == look.id ? look : old]
+        : [..._themes, look.having('id', newId())],
+    _theme,
+  );
+
+  void deleteTheme(String id) => _saveThemes([
+    for (final look in _themes)
+      if (look.id != id) look,
+  ], _theme);
+
+  /// What replies are translated into.
+  String get language => store.setting('language') ?? deviceLanguage;
+  set language(String value) {
+    store.setSetting('language', value);
+    notifyListeners();
   }
 
   // Text rules and quick buttons.
@@ -527,6 +704,13 @@ class AppModel extends ChangeNotifier {
       brought: save?.remembered ?? const [],
     );
     if (save != null) unawaited(_finishNotes(id, save));
+    notifyListeners();
+    return id;
+  }
+
+  /// The same story from its beginning. The old chat stays.
+  int startOver(int chatId, int characterId) {
+    final id = store.startOver(chatId, greetings: card(characterId).greetings);
     notifyListeners();
     return id;
   }

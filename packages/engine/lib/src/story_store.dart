@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:sqlite3/sqlite3.dart';
@@ -12,6 +13,45 @@ import 'message_part.dart';
 import 'moments.dart';
 import 'save_file.dart';
 import 'traits.dart';
+
+/// A backup that can't be used, with a reason a person can read.
+class BackupException implements Exception {
+  const BackupException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// What a backup holds, and what had to be left out of it.
+typedef BackupReport = ({
+  int characters,
+  int chats,
+  List<String> leftOut,
+
+  /// What the app wrote into it when it was made.
+  String? note,
+});
+
+/// How much room each kind of thing takes, in bytes.
+typedef StorySizes = ({
+  int everything,
+  int art,
+  int files,
+  int saves,
+  int logs,
+  int undo,
+});
+
+/// Numbers about one chat, or about everything.
+typedef StoryStats = ({
+  int mine,
+  int replies,
+  int versions,
+  int myWords,
+  int theirWords,
+  int longest,
+  Duration writing,
+});
 
 typedef CharacterInfo = ({int id, String name});
 
@@ -146,10 +186,10 @@ class JobRecord {
 
 /// The story file: every character, chat and message, and what changed when.
 class StoryStore {
-  StoryStore.open(String path) : this._(sqlite3.open(path));
-  StoryStore.inMemory() : this._(sqlite3.openInMemory());
+  StoryStore.open(String path) : this._(sqlite3.open(path), path);
+  StoryStore.inMemory() : this._(sqlite3.openInMemory(), null);
 
-  StoryStore._(this._db) {
+  StoryStore._(this._db, this.path) {
     _db.execute('PRAGMA foreign_keys = ON');
     final version = _db.userVersion;
     if (version > _upgrades.length) {
@@ -279,6 +319,244 @@ class StoryStore {
   }
 
   final Database _db;
+
+  /// Where the file is, or null when it's only in memory.
+  final String? path;
+
+  // Backups: the whole file, which is why they bring everything.
+
+  static const _noteName = 'backup_note';
+
+  /// Writes a copy of everything to a new file. A [note] goes along in it.
+  void backUp(String path, {String? note}) {
+    final file = File(path);
+    if (file.existsSync()) file.deleteSync();
+    _db.execute('VACUUM INTO ?', [path]);
+    if (note == null) return;
+    final copy = sqlite3.open(path);
+    try {
+      copy.execute(
+        'INSERT OR REPLACE INTO settings(name, value) VALUES(?, ?)',
+        [_noteName, note],
+      );
+    } finally {
+      copy.close();
+    }
+  }
+
+  /// Looks through the backup at [path] and makes it ready to be used in
+  /// place of this file. It changes that file, so give it a copy.
+  static BackupReport checkBackup(String path) {
+    const damaged = BackupException(
+      "This backup is damaged and can't be used.",
+    );
+    try {
+      final file = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        // A backup only ever has tables. Anything that runs by itself was put
+        // there by someone else.
+        final odd = file.select(
+          "SELECT 1 FROM sqlite_master WHERE type NOT IN ('table', 'index')",
+        );
+        if (file.userVersion < 1 || odd.isNotEmpty) {
+          throw const BackupException("That isn't a backup of this app.");
+        }
+        if (file.userVersion > _upgrades.length) {
+          throw const BackupException(
+            'This backup was made by a newer version. Update the app first.',
+          );
+        }
+        if (file.select('PRAGMA quick_check').first.values.first != 'ok') {
+          throw damaged;
+        }
+      } finally {
+        file.close();
+      }
+      final store = StoryStore.open(path);
+      final fresh = StoryStore.inMemory();
+      try {
+        if (store._shape != fresh._shape) {
+          throw const BackupException("That isn't a backup of this app.");
+        }
+        return store._tidyBackup();
+      } finally {
+        store.close();
+        fresh.close();
+      }
+    } on SqliteException {
+      throw const BackupException("That isn't a backup of this app.");
+    } on BackupException {
+      rethrow;
+    } catch (_) {
+      throw damaged;
+    }
+  }
+
+  String get _shape => [
+    for (final row in _db.select(
+      "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' "
+      'ORDER BY name',
+    ))
+      '${row['name']} ${row['sql']}',
+  ].join('\n');
+
+  /// Removes what can't be read, and what the age lock doesn't allow.
+  BackupReport _tidyBackup() {
+    final leftOut = <String>[];
+    if (_db.select('PRAGMA foreign_key_check').isNotEmpty) {
+      throw const FormatException();
+    }
+    for (final (:id, :name) in characters()) {
+      final CharacterCard who;
+      try {
+        who = character(id);
+        profile(id);
+      } catch (_) {
+        leftOut.add("$name, whose card can't be read");
+        deleteCharacter(id);
+        continue;
+      }
+      final locked = who.ageStatus.locked;
+      for (final save in saves(id)) {
+        final fine = _readable(
+          () => !locked || !saveFile(save.id).breaksLockOf(who),
+        );
+        if (fine) continue;
+        leftOut.add('The save “${save.name}” with $name');
+        deleteSave(save.id);
+      }
+    }
+    for (final row in _db.select('SELECT id, character_id FROM chats')) {
+      final id = row['id'] as int;
+      final who = character(row['character_id'] as int);
+      final fine = _readable(() {
+        chatSettings(id);
+        final all = _saveOf(id);
+        return !who.ageStatus.locked || !all.breaksLockOf(who);
+      });
+      if (fine) continue;
+      leftOut.add('A chat with ${who.name}');
+      deleteChat(id);
+    }
+    lorebooks();
+    final note = setting(_noteName);
+    _db.execute('DELETE FROM settings WHERE name = ?', [_noteName]);
+    return (
+      characters: characters().length,
+      chats: chats().length,
+      leftOut: leftOut,
+      note: note,
+    );
+  }
+
+  static bool _readable(bool Function() check) {
+    try {
+      return check();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Room.
+
+  StorySizes get sizes {
+    int sum(String what, String table) =>
+        _db
+                .select('SELECT coalesce(sum($what), 0) AS n FROM $table')
+                .single['n']
+            as int;
+    int pragma(String name) =>
+        _db.select('PRAGMA $name').first.values.first! as int;
+    return (
+      everything: pragma('page_count') * pragma('page_size'),
+      art: sum('length(art)', 'characters'),
+      files: sum('length(data)', 'files'),
+      saves: sum('length(body)', 'saves'),
+      logs: sum('length(sent) + length(got) + length(thinking)', 'jobs'),
+      undo: sum(
+        "length(coalesce(before, '')) + length(coalesce(after, ''))",
+        'changes',
+      ),
+    );
+  }
+
+  /// Forgets what models were sent and answered. What came of it stays.
+  void clearLogs() => _db.execute(
+    "UPDATE jobs SET sent = '', thinking = '', "
+    "got = CASE WHEN name LIKE 'translation:%' THEN got ELSE '' END",
+  );
+
+  /// Forgets how to undo what was done until now.
+  void clearUndo() => _db.execute('DELETE FROM changes');
+
+  /// Removes pictures and documents that no message, save or undo has any
+  /// more, and gives back the room of everything that was deleted.
+  void shrink() {
+    final used = <String>{};
+    final id = RegExp('"id":"([0-9a-f]{64})"');
+    for (final (what, table) in [
+      ('body', 'messages'),
+      ('body', 'saves'),
+      ('before', 'changes'),
+      ('after', 'changes'),
+    ]) {
+      for (final row in _db.select(
+        'SELECT $what AS text FROM $table WHERE $what LIKE ?',
+        ['%"files"%'],
+      )) {
+        for (final match in id.allMatches(row['text'] as String)) {
+          used.add(match[1]!);
+        }
+      }
+    }
+    for (final row in _db.select('SELECT id FROM files')) {
+      if (!used.contains(row['id'])) {
+        _db.execute('DELETE FROM files WHERE id = ?', [row['id']]);
+      }
+    }
+    _db.execute('VACUUM');
+  }
+
+  /// Numbers about one chat, one character's chats, or everything.
+  StoryStats stats({int? chat, int? character}) {
+    const which =
+        'WHERE (?1 IS NULL OR chat_id = ?1) AND (?2 IS NULL OR chat_id IN '
+        '(SELECT id FROM chats WHERE character_id = ?2))';
+    var mine = 0, replies = 0, versions = 0;
+    var myWords = 0, theirWords = 0, longest = 0;
+    int words(String text) => RegExp(r'\S+').allMatches(text).length;
+    for (final row in _db.select('SELECT id, body FROM messages $which', [
+      chat,
+      character,
+    ])) {
+      final message = Message._load(row['id'] as int, row['body'] as String);
+      if (message.fromUser) {
+        mine++;
+        for (final part in message.parts) {
+          myWords += words(part.text);
+        }
+      } else {
+        final count = words(message.reply);
+        replies++;
+        versions += message.versions.length;
+        theirWords += count;
+        if (count > longest) longest = count;
+      }
+    }
+    final ms = _db.select(
+      "SELECT coalesce(sum(ms), 0) AS n FROM jobs $which AND name = 'reply'",
+      [chat, character],
+    ).single['n'];
+    return (
+      mine: mine,
+      replies: replies,
+      versions: versions,
+      myWords: myWords,
+      theirWords: theirWords,
+      longest: longest,
+      writing: Duration(milliseconds: ms as int),
+    );
+  }
 
   void close() => _db.close();
 
@@ -500,6 +778,32 @@ class StoryStore {
       ),
   ];
 
+  /// A new chat with the same opening, note and settings. What the character
+  /// brought along from a save comes too, and nothing that happened since.
+  int startOver(int id, {required List<String> greetings}) {
+    final first = messages(id).firstOrNull;
+    final opening = first == null || first.fromUser ? 0 : first.active;
+    final row = _db.select(
+      'SELECT character_id, note, settings FROM chats WHERE id = ?',
+      [id],
+    ).single;
+    final again = startChat(
+      row['character_id'] as int,
+      greetings: greetings,
+      opening: opening < greetings.length ? opening : 0,
+      brought: [
+        for (final moment in moments(id))
+          if (moment.messageId == null && moment.origin != null) moment,
+      ],
+    );
+    _db.execute('UPDATE chats SET note = ?, settings = ? WHERE id = ?', [
+      row['note'],
+      row['settings'],
+      again,
+    ]);
+    return again;
+  }
+
   /// Copies a chat, or only the part up to the message [upTo].
   int copyChat(int id, {int? upTo}) {
     late int copy;
@@ -613,6 +917,17 @@ class StoryStore {
 
   /// Saves a chat as it is now, or as it was at the message [upTo].
   int addSave(int chatId, {int? upTo, DateTime? made}) {
+    final save = _saveOf(chatId, upTo: upTo, made: made);
+    return putSave(
+      _db.select('SELECT character_id FROM chats WHERE id = ?', [
+            chatId,
+          ]).single['character_id']
+          as int,
+      save,
+    );
+  }
+
+  SaveFile _saveOf(int chatId, {int? upTo, DateTime? made}) {
     final chat = _db.select(
       'SELECT character_id, title, note FROM chats WHERE id = ?',
       [chatId],
@@ -625,40 +940,50 @@ class StoryStore {
     final at = {
       for (final (index, message) in kept.indexed) message.id: index + 1,
     };
-    return putSave(
-      characterId,
-      SaveFile(
-        name: _freeName(characterId, chat['title'] as String),
-        made: made ?? DateTime.now(),
-        note: chat['note'] as String,
-        messages: kept,
-        jobs: [
-          for (final job in jobs(chatId))
-            if (SaveFile.keeps(job) && at.containsKey(job.messageId))
-              JobRecord(
-                messageId: at[job.messageId]!,
-                print: job.print,
-                name: job.name,
-                status: job.status,
-                took: Duration.zero,
-                changes: job.changes,
-              ),
-        ],
-        moments: [
-          for (final moment in moments(chatId))
-            if (moment.messageId == null || at.containsKey(moment.messageId))
-              Moment(
-                id: 0,
-                chatId: 0,
-                text: moment.text,
-                messageId: at[moment.messageId],
-                print: moment.print,
-                origin: moment.origin,
-              ),
-        ],
-      ),
+    return SaveFile(
+      name: _freeName(characterId, chat['title'] as String),
+      made: made ?? DateTime.now(),
+      note: chat['note'] as String,
+      messages: kept,
+      jobs: [
+        for (final job in jobs(chatId))
+          if (SaveFile.keeps(job) && at.containsKey(job.messageId))
+            JobRecord(
+              messageId: at[job.messageId]!,
+              print: job.print,
+              name: job.name,
+              status: job.status,
+              took: Duration.zero,
+              changes: job.changes,
+            ),
+      ],
+      moments: [
+        for (final moment in moments(chatId))
+          if (moment.messageId == null || at.containsKey(moment.messageId))
+            Moment(
+              id: 0,
+              chatId: 0,
+              text: moment.text,
+              messageId: at[moment.messageId],
+              print: moment.print,
+              origin: moment.origin,
+            ),
+      ],
+      files: _filesIn(kept),
     );
   }
+
+  /// The pictures and documents that go with [messages].
+  List<NewFile> _filesIn(List<Message> messages) => [
+    for (final used in {
+      for (final message in messages)
+        for (final file in message.files) file.id: file,
+    }.values)
+      if (file(used.id) case final bytes?)
+        used.isPicture
+            ? NewFile.picture(used.name, bytes)
+            : NewFile.document(used.name, utf8.decode(bytes)),
+  ];
 
   /// The chat's title or "Save", with a number once that's taken.
   String _freeName(int characterId, String title) {
@@ -719,16 +1044,7 @@ class StoryStore {
       moments: save.moments,
       card: character(characterId),
       sheet: profile(characterId),
-      files: [
-        for (final used in {
-          for (final message in save.messages)
-            for (final file in message.files) file.id: file,
-        }.values)
-          if (file(used.id) case final bytes?)
-            used.isPicture
-                ? NewFile.picture(used.name, bytes)
-                : NewFile.document(used.name, utf8.decode(bytes)),
-      ],
+      files: _filesIn(save.messages),
     );
   }
 

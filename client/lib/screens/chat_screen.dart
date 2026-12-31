@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_model.dart';
-import '../look.dart';
+import '../chat_look.dart';
+import '../languages.dart';
 import '../files.dart';
 import '../widgets/attachments.dart';
 import '../widgets/common.dart';
@@ -18,6 +19,8 @@ import 'personality_screen.dart';
 import 'personas_screen.dart';
 import 'presets_screen.dart';
 import 'settings_screen.dart';
+import 'stats_screen.dart';
+import 'themes_screen.dart';
 import 'turn_log_screen.dart';
 
 Future<void> openChat(BuildContext context, int chatId, int characterId) =>
@@ -41,7 +44,9 @@ class ChatScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Theme(
-    data: chatTheme(AppScope.of(context).colorsOf(characterId)),
+    data: AppScope.of(
+      context,
+    ).themeFor(chatId).themeFor(AppScope.of(context).colorsOf(characterId)),
     child: _Chat(chatId: chatId, characterId: characterId),
   );
 }
@@ -111,10 +116,42 @@ class _ChatState extends State<_Chat> {
     super.dispose();
   }
 
+  /// Replies whose other side is shown: the translation, or the original in a
+  /// chat that translates everything.
+  final _turned = <int>{};
+
+  /// What was tried already, so a failure isn't repeated forever.
+  final _tried = <String>{};
+
+  bool get _translatesAll =>
+      _app.store.chatSettings(widget.chatId)['translates'] == true;
+
+  String? _translationShown(Message message) =>
+      message.fromUser || _turned.contains(message.id) == _translatesAll
+      ? null
+      : _chat.translationOf(message, _app.language);
+
+  Future<void> _translate(Message message) async {
+    if (await _chat.translate(message, _app.language) &&
+        !_translatesAll &&
+        mounted) {
+      setState(() => _turned.add(message.id));
+    }
+  }
+
+  void _translateLast() {
+    if (!_translatesAll || _chat.busy || _chat.translating != null) return;
+    final last = _chat.messages.lastOrNull;
+    if (last == null || last.fromUser) return;
+    if (_chat.translationOf(last, _app.language) != null) return;
+    if (_tried.add('${_app.language} ${last.reply}')) _translate(last);
+  }
+
   void _changed() {
     // Follows new text only when the user is already at the bottom.
     final follow = !_scroll.hasClients || _scroll.position.extentAfter < 40;
     setState(() {});
+    _translateLast();
     if (follow) _toBottom();
   }
 
@@ -140,8 +177,27 @@ class _ChatState extends State<_Chat> {
       (
         icon: Icons.copy,
         name: 'Copy',
-        action: () => Clipboard.setData(ClipboardData(text: message.plainText)),
+        action: () => Clipboard.setData(
+          ClipboardData(text: _translationShown(message) ?? message.plainText),
+        ),
       ),
+      if (!message.fromUser)
+        if (_chat.translationOf(message, _app.language) == null)
+          (
+            icon: Icons.translate,
+            name: 'Translate into ${_app.language}',
+            action: () => _translate(message),
+          )
+        else
+          (
+            icon: Icons.translate,
+            name: _translationShown(message) == null
+                ? 'Show the translation'
+                : 'Show the original',
+            action: () => setState(
+              () => _turned.remove(message.id) || _turned.add(message.id),
+            ),
+          ),
       (
         icon: Icons.edit_outlined,
         name: 'Edit',
@@ -276,6 +332,20 @@ class _ChatState extends State<_Chat> {
         name: 'Something to keep in mind',
         action: _editNote,
       ),
+      (
+        icon: Icons.restart_alt,
+        name: 'Start over in a new chat',
+        action: () {
+          final again = _app.startOver(widget.chatId, widget.characterId);
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  ChatScreen(chatId: again, characterId: widget.characterId),
+            ),
+          );
+        },
+      ),
     ]);
   }
 
@@ -367,8 +437,16 @@ class _ChatState extends State<_Chat> {
                       ]),
                   ],
                 )
-              : _Reply(_chat.shown(message.reply, mine: false)),
+              : _Reply(
+                  _translationShown(message) ??
+                      _chat.shown(message.reply, mine: false),
+                ),
         ),
+        if (_chat.translating == message.id)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 0, 4),
+            child: Text('Translating…'),
+          ),
         if (last && !message.fromUser && !_working) _versions(message),
       ],
     );
@@ -823,12 +901,8 @@ class _Bubble extends StatelessWidget {
       shape: _shape,
       child: Material(
         color: fromUser
-            ? Color.lerp(
-                const Color(0xFF10141B),
-                Theme.of(context).colorScheme.primaryContainer,
-                0.45,
-              )!.withValues(alpha: 0.9)
-            : const Color(0xCC0B0E13),
+            ? ChatColors.of(context).mine
+            : ChatColors.of(context).theirs,
         borderRadius: _shape,
         child: InkWell(
           borderRadius: _shape,
@@ -927,7 +1001,7 @@ class _UserText extends StatelessWidget {
         for (final (index, part) in parts.indexed)
           TextSpan(
             text: index == 0 ? part.text : ' ${part.text}',
-            style: part.kind.style,
+            style: ChatColors.of(context).style(part.kind, mine: true),
           ),
       ],
     ),
@@ -959,7 +1033,10 @@ class _Reply extends StatelessWidget {
           for (final (index, piece) in pieces.indexed)
             TextSpan(
               text: piece,
-              style: index.isOdd ? PartKind.action.style : null,
+              style: ChatColors.of(context).style(
+                index.isOdd ? PartKind.action : PartKind.speech,
+                mine: false,
+              ),
             ),
         ],
       ),
@@ -1031,10 +1108,9 @@ class _EditDialogState extends State<_EditDialog> {
 }
 
 TextStyle _storyStyle(BuildContext context) => TextStyle(
-  fontFamily: storyFont,
+  fontFamily: ChatColors.of(context).font,
   fontSize: AppScope.of(context).look.storySize,
   height: 1.55,
-  color: Colors.white,
 );
 
 /// Everything about this one chat, from the button at the top right.
@@ -1130,7 +1206,7 @@ class _ChatPanel extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Text('This chat', style: heading),
+              child: Text('The story', style: heading),
             ),
             ListTile(
               contentPadding: sides,
@@ -1142,22 +1218,6 @@ class _ChatPanel extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               onTap: onNote,
-            ),
-            ListTile(
-              contentPadding: sides,
-              leading: const Icon(Icons.memory),
-              title: const Text('Model'),
-              subtitle: Text(
-                app.connectionFor(chat.chatId)?.model ?? 'Not connected',
-              ),
-              onTap: () => _pickModel(context, app),
-            ),
-            ListTile(
-              contentPadding: sides,
-              leading: const Icon(Icons.edit_note),
-              title: const Text('Preset'),
-              subtitle: Text(app.presetFor(chat.chatId)?.name ?? 'None'),
-              onTap: () => _pickPreset(context, app),
             ),
             ListTile(
               contentPadding: sides,
@@ -1179,6 +1239,62 @@ class _ChatPanel extends StatelessWidget {
                 ),
                 onTap: () => openLorebooks(context, character: characterId),
               ),
+            if (now.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+                child: Text('Right now', style: heading),
+              ),
+              FactList(now, card: chat.card),
+            ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+              child: Text('This chat', style: heading),
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.memory),
+              title: const Text('Model'),
+              subtitle: Text(
+                app.connectionFor(chat.chatId)?.model ?? 'Not connected',
+              ),
+              onTap: () => _pickModel(context, app),
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.edit_note),
+              title: const Text('Preset'),
+              subtitle: Text(app.presetFor(chat.chatId)?.name ?? 'None'),
+              onTap: () => _pickPreset(context, app),
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.palette_outlined),
+              title: const Text('Theme'),
+              subtitle: Text(app.themeFor(chat.chatId).name),
+              onTap: () => _pick(
+                context,
+                app,
+                'theme',
+                same: app.theme.name,
+                options: [
+                  for (final look in [...ChatLook.builtIn, ...app.themes])
+                    (look.id, look.name),
+                ],
+                all: ('All themes', () => openThemes(context)),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: sides,
+              secondary: const Icon(Icons.translate),
+              title: const Text('Translate every reply'),
+              subtitle: Text('Into ${app.language}'),
+              value: app.store.chatSettings(chat.chatId)['translates'] == true,
+              onChanged: (value) => app.setChatSetting(
+                chat.chatId,
+                'translates',
+                value ? true : null,
+              ),
+            ),
             ListTile(
               contentPadding: sides,
               leading: const Icon(Icons.receipt_long_outlined),
@@ -1197,13 +1313,13 @@ class _ChatPanel extends StatelessWidget {
                 );
               },
             ),
-            if (now.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
-                child: Text('Right now', style: heading),
-              ),
-              FactList(now, card: chat.card),
-            ],
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.insights),
+              title: const Text('Statistics'),
+              subtitle: const Text('What you wrote together'),
+              onTap: () => openStats(context, chat: chat.chatId),
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
               child: Text('Every chat', style: heading),
@@ -1218,6 +1334,21 @@ class _ChatPanel extends StatelessWidget {
               onTap: () => openPersonas(context),
             ),
             const LookControls(),
+            ListTile(
+              contentPadding: sides,
+              title: const Text('Translate into'),
+              subtitle: Text(app.language),
+              onTap: () => showChoices(context, [
+                for (final language in languages.values)
+                  (
+                    icon: language == app.language
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_off,
+                    name: language,
+                    action: () => app.language = language,
+                  ),
+              ]),
+            ),
             const SizedBox(height: 12),
             ReplyControls(
               now: app.repliesFor(chat.chatId),

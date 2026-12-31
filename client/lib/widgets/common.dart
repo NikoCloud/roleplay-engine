@@ -185,6 +185,7 @@ Future<String?> askForText(
   required String value,
   String hint = '',
   int lines = 1,
+  String action = 'Save',
 }) async {
   final box = TextEditingController(text: value);
   return showDialog<String>(
@@ -208,7 +209,7 @@ Future<String?> askForText(
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, box.text.trim()),
-          child: const Text('Save'),
+          child: Text(action),
         ),
       ],
     ),

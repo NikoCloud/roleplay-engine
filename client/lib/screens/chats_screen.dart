@@ -6,7 +6,7 @@ import '../look.dart';
 import '../widgets/common.dart';
 import 'chat_screen.dart';
 
-class ChatsScreen extends StatelessWidget {
+class ChatsScreen extends StatefulWidget {
   const ChatsScreen({
     required this.onConnect,
     required this.onCharacters,
@@ -17,76 +17,120 @@ class ChatsScreen extends StatelessWidget {
   final VoidCallback onCharacters;
 
   @override
+  State<ChatsScreen> createState() => _ChatsScreenState();
+}
+
+class _ChatsScreenState extends State<ChatsScreen> {
+  /// What the list is narrowed down to, or null when it isn't.
+  String? _wanted;
+
+  @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
-    final chats = app.store.chats();
-    if (chats.isEmpty) return _welcome(context, app.connection != null);
-    final latest = chats.first;
+    final all = app.store.chats();
+    if (all.isEmpty) return _welcome(context, app.connection != null);
+    final wanted = _wanted?.trim().toLowerCase();
+    final chats = [
+      for (final chat in all)
+        if (wanted == null ||
+            '${chat.name}\n${chat.title}'.toLowerCase().contains(wanted))
+          chat,
+    ];
+    final latest = _wanted == null ? chats.first : null;
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 760),
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            const ScreenTitle('Chats'),
+            ScreenTitle(
+              'Chats',
+              actions: [
+                if (all.length > 1)
+                  IconButton(
+                    tooltip: _wanted == null ? 'Find a chat' : 'Show all chats',
+                    icon: Icon(_wanted == null ? Icons.search : Icons.close),
+                    onPressed: () =>
+                        setState(() => _wanted = _wanted == null ? '' : null),
+                  ),
+              ],
+            ),
+            if (_wanted != null)
+              _Finder(
+                names: {for (final chat in all) chat.name},
+                wanted: _wanted!,
+                onChanged: (text) => setState(() => _wanted = text),
+              ),
+            if (chats.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Text(
+                  'No chat has that name.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
             if (app.connection == null)
               ListTile(
                 leading: const Icon(Icons.power_off_outlined),
                 title: const Text('No model connected'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: onConnect,
+                onTap: widget.onConnect,
               ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: SizedBox(
-                height: 260,
-                child: ArtCard(
-                  card: app.card(latest.characterId),
-                  letterSize: 120,
-                  onTap: () => openChat(context, latest.id, latest.characterId),
-                  onOptions: () => _options(context, latest),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _titleOf(latest),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.headlineMedium
-                                  ?.copyWith(color: Colors.white),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _previewOf(app, latest),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontFamily: storyFont,
-                                color: Color(0xE6FFFFFF),
-                                height: 1.4,
+            if (latest != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: SizedBox(
+                  height: 260,
+                  child: ArtCard(
+                    card: app.card(latest.characterId),
+                    letterSize: 120,
+                    onTap: () =>
+                        openChat(context, latest.id, latest.characterId),
+                    onOptions: () => _options(context, latest),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _titleOf(latest),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(color: Colors.white),
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 4),
+                              Text(
+                                _previewOf(app, latest),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: storyFont,
+                                  color: Color(0xE6FFFFFF),
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      IconButton(
-                        tooltip: 'Options for ${_titleOf(latest)}',
-                        color: Colors.white,
-                        icon: const Icon(Icons.more_vert),
-                        onPressed: () => _options(context, latest),
-                      ),
-                    ],
+                        IconButton(
+                          tooltip: 'Options for ${_titleOf(latest)}',
+                          color: Colors.white,
+                          icon: const Icon(Icons.more_vert),
+                          onPressed: () => _options(context, latest),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
             const SizedBox(height: 12),
-            for (final chat in chats.skip(1))
+            for (final chat in chats.skip(latest == null ? 0 : 1))
               ListTile(
                 contentPadding: const EdgeInsets.fromLTRB(20, 4, 12, 4),
                 leading: CharacterFace(card: app.card(chat.characterId)),
@@ -208,12 +252,79 @@ class ChatsScreen extends StatelessWidget {
             ),
             const SizedBox(height: 28),
             FilledButton(
-              onPressed: connected ? onCharacters : onConnect,
+              onPressed: connected ? widget.onCharacters : widget.onConnect,
               child: Text(connected ? 'Pick a character' : 'Connect a model'),
             ),
           ],
         ),
       ),
     ),
+  );
+}
+
+/// Narrows the list down, by typing or by picking someone.
+class _Finder extends StatefulWidget {
+  const _Finder({
+    required this.names,
+    required this.wanted,
+    required this.onChanged,
+  });
+
+  final Set<String> names;
+  final String wanted;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_Finder> createState() => _FinderState();
+}
+
+class _FinderState extends State<_Finder> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _pick(String name) {
+    _text.text = name;
+    widget.onChanged(name);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: TextField(
+          controller: _text,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'A character or the name of a chat',
+            prefixIcon: Icon(Icons.search),
+          ),
+          onChanged: widget.onChanged,
+        ),
+      ),
+      SizedBox(
+        height: 64,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          children: [
+            for (final name in widget.names.toList()..sort())
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  label: Text(name),
+                  selected: widget.wanted == name,
+                  onSelected: (on) => _pick(on ? name : ''),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
   );
 }

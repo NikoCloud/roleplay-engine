@@ -14,7 +14,10 @@ class TurnLogScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shown = {for (final message in chat.messages) message.id: message};
-    final jobs = chat.jobs.reversed.toList();
+    final jobs = [
+      for (final job in chat.jobs.reversed)
+        if (!job.name.startsWith(ChatSession.translationJob)) job,
+    ];
     final remembered = chat.store.moments(chat.chatId);
     return Theme(
       data: theme,

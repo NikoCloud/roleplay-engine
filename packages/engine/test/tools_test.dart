@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:engine/engine.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 import 'helpers.dart';
@@ -425,6 +427,96 @@ void main() {
       });
       expect(Preset.read(preset.toJson(), name: '')!.last, preset.last);
       expect(Preset.read({'a': 1}, name: ''), isNull);
+    });
+  });
+
+  group('a card from a link:', () {
+    test('pages of known sites lead to their files', () {
+      String? at(String link) => cardFileAt(link)?.toString();
+      expect(
+        at('https://chub.ai/characters/some-one/ana-1a2b?x=1'),
+        'https://avatars.charhub.io/avatars/some-one/ana-1a2b/chara_card_v2.png',
+      );
+      expect(
+        at('realm.risuai.net/character/12-ab'),
+        'https://realm.risuai.net/api/v1/download/png-v3/12-ab'
+        '?non_commercial=true',
+      );
+      expect(
+        at('https://github.com/a/b/blob/main/x%20y.png'),
+        'https://raw.githubusercontent.com/a/b/main/x%20y.png',
+      );
+      expect(at('https://a.org/x.png'), 'https://a.org/x.png');
+      for (final link in ['', 'hello', 'file:///c:/x.y', 'ftp://a.org/x']) {
+        expect(at(link), isNull, reason: link);
+      }
+    });
+
+    test('the file is downloaded, and problems are said plainly', () async {
+      Future<Object> get(http.Response response) => cardFromLink(
+        'a.org/ana.json',
+        newClient: () => MockClient((_) async => response),
+      ).then<Object>((file) => file, onError: (Object error) => error);
+      final raw = card().raw;
+      final file =
+          await get(http.Response(raw, 200))
+              as ({String name, Uint8List bytes});
+      expect(file.name, 'ana.json');
+      expect(CharacterCard.fromBytes(file.bytes).name, 'Ana');
+      for (final (response, words) in [
+        (http.Response('', 404), 'no card'),
+        (http.Response('', 403), 'browser'),
+        (http.Response('', 500), '500'),
+        (
+          http.Response('<html>', 200, headers: {'content-type': 'text/html'}),
+          'a page',
+        ),
+      ]) {
+        expect(
+          await get(response),
+          isA<CardException>().having((e) => e.message, 'why', contains(words)),
+        );
+      }
+    });
+  });
+
+  group('translation:', () {
+    test('leaves the story alone, and no save carries it', () async {
+      final chat = await Chat.open();
+      await chat.say('Hello');
+      final reply = chat.session.messages.last;
+      chat.server.answer = (prompt) =>
+          prompt.contains('You translate') ? 'Hola.' : 'Hello there.';
+      expect(await chat.session.translate(reply, 'Spanish'), isTrue);
+      expect(chat.session.translationOf(reply, 'Spanish'), 'Hola.');
+      expect(chat.session.translationOf(reply, 'French'), isNull);
+      expect(chat.session.messages.last.reply, reply.reply);
+      await chat.say('Go on');
+      expect(chat.server.prompts.last, isNot(contains('Hola')));
+      final save = chat.store.saveFile(chat.store.addSave(chat.id));
+      expect(
+        SaveExport(save, user: 'Sam').conversation,
+        isNot(contains('Hola')),
+      );
+      // Another wording needs its own translation.
+      chat.session.reroll();
+      await chat.idle();
+      expect(
+        chat.session.translationOf(chat.session.messages.last, 'Spanish'),
+        isNull,
+      );
+    });
+
+    test('stays inside the age lock', () async {
+      final chat = await Chat.open(
+        CharacterCard.write(name: 'Kim', description: 'A baker.'),
+      );
+      await chat.say('Hello');
+      chat.server.answer = (_) => 'They kiss.';
+      final reply = chat.session.messages.last;
+      expect(await chat.session.translate(reply, 'Spanish'), isFalse);
+      expect(chat.session.translationOf(reply, 'Spanish'), isNull);
+      expect(chat.session.problem, isNotNull);
     });
   });
 

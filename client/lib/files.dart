@@ -37,6 +37,22 @@ Future<bool> saveFileAs(
   return true;
 }
 
+/// The same for a file that's already on the disk, which can be large.
+Future<bool> saveCopyAs(String name, String path) async {
+  if (Platform.isAndroid) {
+    return await _files.invokeMethod<bool>('save', {
+          'name': name,
+          'path': path,
+          'type': 'application/octet-stream',
+        }) ??
+        false;
+  }
+  final place = await getSaveLocation(suggestedName: name);
+  if (place == null) return false;
+  await File(path).copy(place.path);
+  return true;
+}
+
 typedef PickedFile = ({String name, Uint8List bytes});
 
 /// Lets the user pick files. Says so when one can't be used, and returns the

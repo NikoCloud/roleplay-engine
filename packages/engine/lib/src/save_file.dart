@@ -185,5 +185,7 @@ class SaveFile {
 
   /// Keeps only what's worth keeping of a chat's [jobs].
   static bool keeps(JobRecord job) =>
-      job.status == JobStatus.done && job.name != ChatSession.replyJob;
+      job.status == JobStatus.done &&
+      job.name != ChatSession.replyJob &&
+      !job.name.startsWith(ChatSession.translationJob);
 }

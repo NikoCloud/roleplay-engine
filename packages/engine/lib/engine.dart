@@ -5,6 +5,7 @@ export 'src/age_lock.dart';
 export 'src/attachment.dart';
 export 'src/card.dart';
 export 'src/card_importer.dart';
+export 'src/card_link.dart';
 export 'src/chat_session.dart';
 export 'src/facts.dart';
 export 'src/lorebook.dart';

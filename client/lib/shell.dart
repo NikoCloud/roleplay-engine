@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'app_model.dart';
 import 'screens/characters_screen.dart';
 import 'screens/chats_screen.dart';
 import 'screens/connect_screen.dart';
@@ -26,6 +27,30 @@ class _AppShellState extends State<AppShell> {
   // Keeps each screen's state when the layout switches between bar and rail.
   final _screensKey = GlobalKey();
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final app = AppScope.of(context);
+      final news = app.news;
+      if (news == null) return;
+      app.news = null;
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          content: SingleChildScrollView(child: Text(news)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    });
+  }
 
   void _open(int index) => setState(() => _index = index);
 
