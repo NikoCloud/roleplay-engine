@@ -11,6 +11,7 @@ const factNames = {
   'you_place': 'Where {{user}} is',
   'you_wearing': 'What {{user}} is wearing',
   'you_holding': 'What {{user}} is holding or carrying',
+  'character_relationship': 'What {{user}} is to {{char}}',
   'character_feeling': 'How {{char}} feels, and why',
   'character_toward_you': 'How {{char}} feels about {{user}} now',
 };
@@ -19,7 +20,9 @@ const placeAndThings = [
   'character_place', 'character_wearing', 'character_holding', //
   'you_place', 'you_wearing', 'you_holding',
 ];
-const feelings = ['character_feeling', 'character_toward_you'];
+const feelings = [
+  'character_relationship', 'character_feeling', 'character_toward_you', //
+];
 
 /// Keeps only what code understands from a model's answer about [names].
 ///
@@ -35,7 +38,7 @@ Facts factsFrom(
     if (said is! String) continue;
     var value = said.replaceAll(RegExp(r'\s+'), ' ').trim();
     final plain = value.toLowerCase().replaceAll(RegExp(r'[.\s]+$'), '');
-    if (_noNews.contains(plain)) continue;
+    if (_noNews.contains(plain) || _unsaid.hasMatch(plain)) continue;
     // Models like to explain what isn't there: "Nothing, she put it down".
     if (_nothing.hasMatch(plain)) value = '';
     if (value.length > 200) value = '${value.substring(0, 199)}…';
@@ -46,11 +49,16 @@ Facts factsFrom(
 }
 
 const _noNews = {
-  'unchanged', 'no change', 'same', 'unknown', 'unclear', 'not stated', //
-  'not mentioned', 'not specified', 'unspecified', 'n/a', 'null',
+  'unchanged', 'no change', 'same', 'unknown', 'unclear', 'n/a', 'null', //
 };
+
+// "Unstated, presumably at home" is a guess, not something the text says.
+final _unsaid = RegExp(
+  r'^(?:unstated|unspecified|unmentioned|not '
+  r'(?:stated|mentioned|specified|described|given))\b',
+);
 final _nothing = RegExp(
-  r'^(?:none|nothing)(?:$|[\s,;:(]*(?:stated|mentioned|specified|yet|now|any ?more)?$|\s*[—–,;:(-])',
+  r'^(?:none|nothing)(?:$|\s(?:stated|mentioned|specified)\b|[\s,;:(]*(?:stated|mentioned|specified|yet|now|any ?more)?$|\s*[—–,;:(-])',
 );
 
 /// Puts [changes] on top of [facts].

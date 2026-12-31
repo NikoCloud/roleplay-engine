@@ -9,6 +9,7 @@ export 'src/facts.dart';
 export 'src/lorebook.dart';
 export 'src/message_part.dart';
 export 'src/model_client.dart';
+export 'src/moments.dart';
 export 'src/prompt.dart';
 export 'src/records.dart';
 export 'src/server_finder.dart';

@@ -33,8 +33,8 @@ const sheetSections = [
   SheetSection(
     'people',
     'People',
-    'Who are the people around {{char}}, {{user}} included, and what are '
-        'they to {{char}}? Name each one.',
+    'Who are the people around {{char}}, and what are they to {{char}}? Name '
+        'each one. Leave out {{user}}, because that changes with the story.',
   ),
   SheetSection(
     'wants',
@@ -51,7 +51,8 @@ const sheetSections = [
     'world',
     'The story and its world',
     'What is the story about, what is special about its world, and what '
-        'rules should it follow? Leave out what only describes {{char}}.',
+        'rules should it follow? Leave out what only describes {{char}}, and '
+        'how one opening scene goes.',
   ),
 ];
 

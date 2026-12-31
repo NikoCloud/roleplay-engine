@@ -347,6 +347,12 @@ The model says what happened and roughly how long it took. Code writes the times
 
 Each session is self-contained and ends in a checkpoint: the clock, places, items, memories and feelings at that moment. A new session can start from any checkpoint, so one story can continue or branch.
 
+**Memory between sessions.** Cards often have several openings, such as just met, old friends and living together. A new session remembers the last one played with that card, without asking. A menu in the chat can pick another session or a fresh start, and can change or remove anything remembered.
+
+- The opening decides how things are now: place, clothes and relationship. Memory only adds the past.
+- Each remembered moment belongs to the reply it came from, so undoing the reply forgets it.
+- When a chat no longer fits in what the model can read, the moments from the part left out are sent instead.
+
 ### Edge cases to solve
 
 - [ ] You disappear for days in a live story

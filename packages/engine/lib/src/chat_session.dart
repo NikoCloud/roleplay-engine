@@ -6,6 +6,7 @@ import 'facts.dart';
 import 'lorebook.dart';
 import 'message_part.dart';
 import 'model_client.dart';
+import 'moments.dart';
 import 'prompt.dart';
 import 'question.dart';
 import 'story_store.dart';
@@ -25,6 +26,7 @@ class ChatSession {
     this.settings = _noSettings,
     this.profile = _noProfile,
     this.keepsTrack = _no,
+    this.remembersEarlier = _yes,
     ModelClient? client,
   }) : _client = client ?? ModelClient() {
     messages = store.messages(chatId);
@@ -43,10 +45,14 @@ class ChatSession {
 
   /// Whether to work out what changed after each reply.
   final bool Function() keepsTrack;
+
+  /// Whether what happened in earlier chats is brought along.
+  final bool Function() remembersEarlier;
   final ModelClient _client;
 
   static Profile _noProfile() => const Profile();
   static bool _no() => false;
+  static bool _yes() => true;
 
   static ReplySettings _noSettings() => const ReplySettings();
 
@@ -374,7 +380,11 @@ class ChatSession {
   /// Adds up what each reply still in the story changed. Undone, edited and
   /// rerolled ones stop counting by themselves.
   Facts _factsAfter(List<Message> history) {
-    var facts = profile().start ?? const <String, String>{};
+    // Swiping to another opening is starting another scenario.
+    final opening = history.isEmpty || history.first.fromUser
+        ? 0
+        : history.first.active;
+    var facts = profile().starts[opening] ?? const <String, String>{};
     for (var at = 0; at < history.length; at++) {
       if (history[at].fromUser) continue;
       for (final job in _doneAt(at)) {
@@ -394,21 +404,13 @@ class ChatSession {
     return about.where((job) => job.print == print);
   }
 
-  /// Stands for the exact wording of the reply at [at], and of what the user
-  /// said just before it.
-  String _printOf(int at) {
-    var from = at;
-    while (from > 0 && messages[from - 1].fromUser) {
-      from--;
-    }
-    var hash = 0x811c9dc5;
-    for (final message in messages.sublist(from, at + 1)) {
-      for (final unit in '${noticedText(message)}\n'.codeUnits) {
-        hash = ((hash ^ unit) * 0x01000193) & 0xffffffff;
-      }
-    }
-    return hash.toRadixString(16);
-  }
+  String _printOf(int at) => printOf(messages, at);
+
+  /// What this chat has given the character to remember so far.
+  List<Moment> get moments => momentsIn(messages, store.moments(chatId));
+
+  /// Does the notes for a last reply that was left before they were done.
+  Future<void> finishNotes() => _runJobs();
 
   /// Works out what the last reply changed, one small job at a time.
   Future<void> _runJobs() async {
@@ -429,6 +431,7 @@ class ChatSession {
       while (from > 0 && last - from < 6 && !covered(from - 1)) {
         from--;
       }
+      final known = job.remembers ? moments : const <Moment>[];
       final question = _question = Question(
         _client,
         model,
@@ -436,6 +439,9 @@ class ChatSession {
           character: card.name,
           user: persona().nameOr,
           before: now,
+          remembered: known.length > 40
+              ? known.sublist(known.length - 40)
+              : known,
           happened: storyText(
             messages.sublist(from),
             card.name,
@@ -455,6 +461,15 @@ class ChatSession {
         if (jsonIn(got) case final answer?) {
           changes = factsFrom(answer, job.facts, locked: locked);
           status = JobStatus.done;
+          if (job.remembers && !_closed) {
+            for (final text in StoryJob.momentsFrom(
+              answer,
+              known: known.map((moment) => moment.text),
+              locked: locked,
+            )) {
+              store.addMoment(chatId, text, messageId: id, print: print);
+            }
+          }
         }
       } on ModelException catch (error) {
         got = error.message;
@@ -504,7 +519,10 @@ class ChatSession {
   }
 
   List<PromptMessage> _prompt(List<Message> history) {
-    usedLore = loreFor(card.lorebook, recentText(history));
+    final recent = recentText(history);
+    usedLore = loreFor(card.lorebook, recent);
+    final sent = firstInSight(history, settings().contextTokens);
+    final unsent = {for (final message in history.take(sent)) message.id};
     return buildPrompt(
       card: card,
       messages: history,
@@ -514,6 +532,15 @@ class ChatSession {
       locked: locked,
       profile: profile(),
       now: _factsAfter(history),
+      earlier: remembersEarlier()
+          ? momentsFor(earlierMoments(store, chatId), recent)
+          : const [],
+      outOfSight: unsent.isEmpty
+          ? const []
+          : momentsFor([
+              for (final moment in moments)
+                if (unsent.contains(moment.messageId)) moment,
+            ], recent),
       contextTokens: settings().contextTokens,
     );
   }

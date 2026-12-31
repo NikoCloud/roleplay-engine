@@ -198,7 +198,7 @@ class Profile {
     this.readings = const {},
     this.records = const {},
     this.asked = const {},
-    this.start,
+    this.starts = const {},
   });
 
   /// By trait id. A trait that isn't here hasn't been asked about yet.
@@ -210,18 +210,26 @@ class Profile {
   /// The sections the importer has finished.
   final Set<String> asked;
 
-  /// How things stand when a story begins, or null before that was asked.
-  final Facts? start;
+  /// How things stand when a story begins, by which opening it starts with.
+  /// Openings are often scenarios of their own, years apart.
+  final Map<int, Facts> starts;
+
+  /// Openings that get facts of their own. A few cards have dozens.
+  static int openingsOf(CharacterCard card) =>
+      card.greetings.length.clamp(1, 12);
 
   /// How many questions the importer asks about [card] in all.
   static int questionsFor(CharacterCard card) =>
-      sheetSections.length + traitsFor(card).length + 1;
+      sheetSections.length + traitsFor(card).length + openingsOf(card);
 
   /// How many of them are still open.
   int leftFor(CharacterCard card) =>
       sheetSections.where((section) => !asked.contains(section.id)).length +
       traitsFor(card).where((trait) => !readings.containsKey(trait.id)).length +
-      (start == null ? 1 : 0);
+      [
+        for (var at = 0; at < openingsOf(card); at++)
+          if (!starts.containsKey(at)) at,
+      ].length;
 
   /// Whether the records can stand in for the card's own text.
   bool get replacesCard =>
@@ -232,12 +240,12 @@ class Profile {
     Map<String, TraitReading>? readings,
     Map<String, List<CardRecord>>? records,
     Set<String>? asked,
-    Facts? start,
+    Map<int, Facts>? starts,
   }) => Profile(
     readings: readings ?? this.readings,
     records: records ?? this.records,
     asked: asked ?? this.asked,
-    start: start ?? this.start,
+    starts: starts ?? this.starts,
   );
 
   Profile withReading(String id, TraitReading reading) =>
@@ -255,7 +263,8 @@ class Profile {
     asked: {...asked, section},
   );
 
-  Profile withStart(Facts facts) => _copy(start: facts);
+  Profile withStart(int opening, Facts facts) =>
+      _copy(starts: {...starts, opening: facts});
 
   /// Only the user's own answers, to read the card again from the beginning.
   Profile get ownOnly => Profile(
@@ -279,7 +288,7 @@ class Profile {
           MapEntry(key, [for (final record in value) record.toJson()]),
     ),
     'asked': [...asked],
-    'start': start,
+    'starts': starts.map((key, value) => MapEntry('$key', value)),
   };
 
   static Profile fromJson(Map<String, Object?> json) => Profile(
@@ -301,9 +310,14 @@ class Profile {
       if (json['asked'] case final List<Object?> asked)
         ...asked.whereType<String>(),
     },
-    start: switch (json['start']) {
-      final Map<String, Object?> start => start.cast<String, String>(),
-      _ => null,
+    starts: {
+      // 0.4.0 only knew about the first opening.
+      if (json['start'] case final Map<String, Object?> start)
+        0: start.cast<String, String>(),
+      if (json['starts'] case final Map<String, Object?> starts)
+        for (final MapEntry(:key, :value) in starts.entries)
+          if (value is Map<String, Object?>)
+            int.parse(key): value.cast<String, String>(),
     },
   );
 }

@@ -64,7 +64,7 @@ void main() {
         if (prompt.contains('How loyal') || prompt.contains('give up for')) {
           return reading('high', 'would die for her crew');
         }
-        if (prompt.contains('right when the story starts')) {
+        if (prompt.contains('right when this story starts')) {
           return '{"character_place": "the lighthouse", "you_place": "unknown"}';
         }
         if (prompt.contains('look like?')) {
@@ -86,7 +86,9 @@ void main() {
       expect(found.readings['disciplined']!.evidence, Evidence.stated);
       expect(found.readings['loyal']!.level, isNull);
       expect(found.readings['curious']!.level, isNull);
-      expect(found.start, {'character_place': 'the lighthouse'});
+      expect(found.starts, {
+        0: {'character_place': 'the lighthouse'},
+      });
       expect(found.records['about']!.single.text, 'Mara is 34.');
       expect(found.records['looks']!.single.counts, isFalse);
 
@@ -180,6 +182,7 @@ void main() {
     Profile profile = const Profile();
     var nowAnswer = '{}';
     var feelingAnswer = '{}';
+    var momentAnswer = '{"moments": []}';
 
     ChatSession open(int id) => ChatSession(
       store: store,
@@ -200,13 +203,18 @@ void main() {
       );
       profile = const Profile(
         readings: {'outgoing': TraitReading(TraitLevel.low)},
-        start: {'character_wearing': 'a wool coat'},
+        starts: {
+          0: {'character_wearing': 'a wool coat'},
+        },
       );
       nowAnswer = feelingAnswer = '{}';
+      momentAnswer = '{"moments": []}';
       server.answer = (prompt) => prompt.contains('Where is everyone')
           ? nowAnswer
           : prompt.contains('feel at the end')
           ? feelingAnswer
+          : prompt.contains('still remember in a year')
+          ? momentAnswer
           : null;
       chat = open(chatId);
     });
@@ -239,7 +247,8 @@ void main() {
       expect(brief(), contains('relaxed, the sea is warm'));
       expect(brief(), isNot(contains('wearing: a wool coat')));
       expect(chat.jobs.map((job) => job.name), [
-        'reply', 'now', 'feelings', 'reply', 'now', 'feelings', //
+        'reply', 'now', 'feelings', 'moments', //
+        'reply', 'now', 'feelings', 'moments',
       ]);
     });
 
@@ -299,8 +308,7 @@ void main() {
       await until(() => chat.working?.name == 'feelings');
       chat.send([const MessagePart(PartKind.speech, 'And you?')]);
       await until(settled);
-      final last = chat.jobs.last;
-      expect(last.name, 'feelings');
+      final last = chat.jobs.lastWhere((job) => job.name == 'feelings');
       expect(last.sent, contains('I love storms.'));
       expect(last.sent, contains('And you?'));
     });
@@ -311,7 +319,7 @@ void main() {
         const MessagePart(PartKind.thought, 'secretly terrified'),
       ]);
       await until(settled);
-      expect(server.prompts, hasLength(3));
+      expect(server.prompts, hasLength(4));
       expect(server.prompts.join(), isNot(contains('terrified')));
     });
 
@@ -331,6 +339,120 @@ void main() {
       expect(branch.now['character_place'], 'the beach');
       branch.close();
       expect(open(chatId).now['character_place'], 'the beach');
+    });
+
+    group('long-term memory', () {
+      const saved = 'Sam promised Mara a new boat.';
+      ChatSession next(int id) {
+        final it = open(id);
+        addTearDown(it.close);
+        return it;
+      }
+
+      Future<void> play(ChatSession on, String text) async {
+        on.send([MessagePart(PartKind.speech, text)]);
+        await until(() => !on.busy && on.working == null);
+      }
+
+      String briefOf(ChatSession on) =>
+          on.jobs.lastWhere((job) => job.name == ChatSession.replyJob).sent;
+
+      setUp(() async {
+        momentAnswer = '{"moments": ["$saved"]}';
+        await say('I will buy you a boat.');
+        momentAnswer = '{"moments": []}';
+      });
+
+      int later({int? after}) =>
+          store.startChat(1, greetings: ['Years later.'], remembers: after);
+
+      test(
+        'a later chat remembers, and one that starts fresh does not',
+        () async {
+          final second = next(later(after: store.lastPlayed(1)));
+          await play(second, 'Hello again.');
+          expect(briefOf(second), contains(saved));
+          final fresh = next(later());
+          await play(fresh, 'Hello.');
+          expect(briefOf(fresh), isNot(contains(saved)));
+        },
+      );
+
+      test('it goes on through several chats, in order', () async {
+        final second = next(later(after: chatId));
+        momentAnswer = '{"moments": ["The boat arrived."]}';
+        await play(second, 'Look outside.');
+        momentAnswer = '{"moments": []}';
+        final third = next(later(after: second.chatId));
+        await play(third, 'Morning.');
+        expect(briefOf(third), contains('- $saved\n- The boat arrived.'));
+        // Deleting the middle one forgets only the middle one.
+        second.close();
+        store.deleteChat(second.chatId);
+        expect(earlierMoments(store, third.chatId).single.text, saved);
+      });
+
+      test('undo forgets, and a reroll does too', () async {
+        final second = later(after: chatId);
+        chat.reroll();
+        await until(settled);
+        expect(earlierMoments(store, second), hasLength(1));
+        server.words = ['Something else.'];
+        chat.reroll();
+        await until(settled);
+        expect(earlierMoments(store, second), isEmpty);
+        chat.undo();
+        expect(earlierMoments(store, second), isNotEmpty);
+        chat
+          ..undo()
+          ..undo();
+        expect(earlierMoments(store, second), isEmpty);
+      });
+
+      test('a branch takes them along, and no chat remembers itself', () {
+        final branch = store.copyChat(chatId);
+        expect(next(branch).moments.single.text, saved);
+        final second = later(after: chatId);
+        store
+          ..setRemembered(chatId, second)
+          ..setRemembered(chatId, chatId);
+        expect(store.earlierChats(chatId), isEmpty);
+        expect(store.earlierChats(second), [chatId]);
+      });
+
+      test('an untouched chat is not the last one played', () {
+        later();
+        expect(store.lastPlayed(1), chatId);
+      });
+    });
+
+    test('each opening has its own start', () {
+      profile = const Profile(
+        starts: {
+          0: {'character_relationship': 'a stranger'},
+          1: {'character_relationship': 'her husband'},
+        },
+      );
+      final id = store.startChat(1, greetings: ['Who?', 'Dear.'], opening: 1);
+      final late = open(id);
+      addTearDown(late.close);
+      expect(late.now['character_relationship'], 'her husband');
+      late.showVersion(late.messages.first, 0);
+      expect(late.now['character_relationship'], 'a stranger');
+    });
+
+    test('what no longer fits in the talk is kept as moments', () async {
+      momentAnswer = '{"moments": ["Sam lost the lamp."]}';
+      await say('Oops, the lamp.');
+      expect(brief(), isNot(contains('Earlier in this story')));
+      momentAnswer = '{"moments": []}';
+      server.words = ['long ' * 10000];
+      await say('Tell me everything.');
+      await say('And then?');
+      expect(
+        brief(),
+        contains('# Earlier in this story\n- Sam lost the lamp.'),
+      );
     });
 
     test('closing the chat stops everything quietly', () async {
@@ -367,5 +489,41 @@ void main() {
     expect(withChanges({'character_holding': 'a lamp'}, facts), {
       'character_place': 'the beach',
     });
+  });
+
+  test('with too many moments, the talk decides and the latest fill up', () {
+    final all = [
+      const Moment(id: 0, chatId: 1, text: 'They buried the violin.'),
+      for (var i = 1; i < 50; i++)
+        Moment(id: i, chatId: 1, text: 'Day $i was calm at home.'),
+    ];
+    final picked = momentsFor(all, 'Where is my VIOLIN?', limit: 120);
+    expect(picked.first.id, 0);
+    expect(picked.last.id, 49);
+    expect(picked.length, lessThan(6));
+  });
+
+  test('what the text leaves out is not a fact', () {
+    expect(
+      factsFrom(
+        const {
+          'you_place': 'Unstated; presumably at home',
+          'you_wearing': 'Not stated in the card',
+          'you_holding': "Nothing stated; she's looking",
+          'character_place': 'Unspecified',
+          'character_holding': 'a note not stated to be hers',
+        },
+        factNames.keys,
+        locked: false,
+      ),
+      {'you_holding': '', 'character_holding': 'a note not stated to be hers'},
+    );
+  });
+
+  test('a sheet from 0.4.0 keeps its start', () {
+    final old = Profile.fromJson({
+      'start': {'character_place': 'home'},
+    });
+    expect(old.starts[0], {'character_place': 'home'});
   });
 }

@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'card.dart';
 import 'facts.dart';
 import 'message_part.dart';
+import 'moments.dart';
 import 'traits.dart';
 
 typedef CharacterInfo = ({int id, String name});
@@ -148,6 +149,14 @@ class StoryStore {
       sent TEXT NOT NULL, got TEXT NOT NULL, changes TEXT NOT NULL);
     CREATE INDEX jobs_chat ON jobs(chat_id, id);
     ''',
+    '''
+    ALTER TABLE chats ADD COLUMN remembers INTEGER;
+    CREATE TABLE moments(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      message_id INTEGER, print TEXT NOT NULL, text TEXT NOT NULL);
+    CREATE INDEX moments_chat ON moments(chat_id, id);
+    ''',
   ];
 
   final Database _db;
@@ -232,20 +241,26 @@ class StoryStore {
 
   // Chats.
 
-  /// Starts with the first of [greetings], and the rest as other versions.
-  int startChat(int characterId, {List<String> greetings = const []}) {
+  /// Starts with the [opening] of [greetings], and the rest as other
+  /// versions. The character [remembers] an earlier chat, if there is one.
+  int startChat(
+    int characterId, {
+    List<String> greetings = const [],
+    int opening = 0,
+    int? remembers,
+  }) {
     late int id;
     _together(() {
-      _db.execute('INSERT INTO chats(character_id, used) VALUES(?, ?)', [
-        characterId,
-        _nextUse(),
-      ]);
+      _db.execute(
+        'INSERT INTO chats(character_id, used, remembers) VALUES(?, ?, ?)',
+        [characterId, _nextUse(), remembers],
+      );
       id = _db.lastInsertRowId;
       // Not logged as a change, so undo can't remove the opening.
       if (greetings.isNotEmpty) {
         _db.execute('INSERT INTO messages(chat_id, body) VALUES(?, ?)', [
           id,
-          Message.character(greetings)._body,
+          Message.character(greetings, active: opening)._body,
         ]);
       }
     });
@@ -284,8 +299,9 @@ class StoryStore {
     late int copy;
     _together(() {
       _db.execute(
-        'INSERT INTO chats(character_id, used, title, note) '
-        'SELECT character_id, ?, title, note FROM chats WHERE id = ?',
+        'INSERT INTO chats(character_id, used, title, note, remembers) '
+        'SELECT character_id, ?, title, note, remembers FROM chats '
+        'WHERE id = ?',
         [_nextUse(), id],
       );
       copy = _db.lastInsertRowId;
@@ -310,7 +326,18 @@ class StoryStore {
           'ORDER BY id',
           [copy, to, id, from[index]],
         );
+        _db.execute(
+          'INSERT INTO moments(chat_id, message_id, print, text) '
+          'SELECT ?, ?, print, text FROM moments '
+          'WHERE chat_id = ? AND message_id = ? ORDER BY id',
+          [copy, to, id, from[index]],
+        );
       }
+      _db.execute(
+        'INSERT INTO moments(chat_id, print, text) SELECT ?, print, text '
+        'FROM moments WHERE chat_id = ? AND message_id IS NULL ORDER BY id',
+        [copy, id],
+      );
     });
     return copy;
   }
@@ -333,8 +360,85 @@ class StoryStore {
   void setChatNote(int id, String note) =>
       _db.execute('UPDATE chats SET note = ? WHERE id = ?', [note, id]);
 
-  void deleteChat(int id) =>
-      _db.execute('DELETE FROM chats WHERE id = ?', [id]);
+  /// What happened in it is forgotten too. Later chats keep what came before.
+  void deleteChat(int id) => _together(() {
+    _db.execute(
+      'UPDATE chats SET remembers = '
+      '(SELECT remembers FROM chats WHERE id = ?) WHERE remembers = ?',
+      [id, id],
+    );
+    _db.execute('DELETE FROM chats WHERE id = ?', [id]);
+  });
+
+  // Moments: what a character takes along to later chats.
+
+  /// The last chat with this character in which the user said something.
+  int? lastPlayed(int characterId) =>
+      _db.select(
+            'SELECT id FROM chats WHERE character_id = ? AND EXISTS('
+            'SELECT 1 FROM messages WHERE chat_id = chats.id '
+            "AND body LIKE '{\"parts\"%') ORDER BY used DESC LIMIT 1",
+            [characterId],
+          ).firstOrNull?['id']
+          as int?;
+
+  int? _remembered(int id) =>
+      _db.select('SELECT remembers FROM chats WHERE id = ?', [
+            id,
+          ]).firstOrNull?['remembers']
+          as int?;
+
+  /// The chats that [id] remembers, the latest first.
+  List<int> earlierChats(int id) {
+    final found = <int>[];
+    var next = _remembered(id);
+    while (next != null && next != id && !found.contains(next)) {
+      found.add(next);
+      next = _remembered(next);
+    }
+    return found;
+  }
+
+  /// Chooses what came before [id], or nothing. A chat can't remember one
+  /// that remembers it.
+  void setRemembered(int id, int? earlier) {
+    if (earlier == id) return;
+    if (earlier != null && earlierChats(earlier).contains(id)) return;
+    _db.execute('UPDATE chats SET remembers = ? WHERE id = ?', [earlier, id]);
+  }
+
+  /// Every moment ever noted in a chat. See [momentsIn] for those that count.
+  List<Moment> moments(int chatId) => [
+    for (final row in _db.select(
+      'SELECT * FROM moments WHERE chat_id = ? '
+      'ORDER BY message_id IS NULL, message_id, id',
+      [chatId],
+    ))
+      Moment(
+        id: row['id'] as int,
+        chatId: chatId,
+        text: row['text'] as String,
+        messageId: row['message_id'] as int?,
+        print: row['print'] as String,
+      ),
+  ];
+
+  void addMoment(
+    int chatId,
+    String text, {
+    int? messageId,
+    String print = '',
+  }) => _db.execute(
+    'INSERT INTO moments(chat_id, message_id, print, text) '
+    'VALUES(?, ?, ?, ?)',
+    [chatId, messageId, print, text],
+  );
+
+  void changeMoment(int id, String text) =>
+      _db.execute('UPDATE moments SET text = ? WHERE id = ?', [text, id]);
+
+  void deleteMoment(int id) =>
+      _db.execute('DELETE FROM moments WHERE id = ?', [id]);
 
   // Jobs: what was worked out around each reply.
 

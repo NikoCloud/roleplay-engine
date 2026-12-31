@@ -3,6 +3,7 @@ import 'facts.dart';
 import 'lorebook.dart';
 import 'message_part.dart';
 import 'model_client.dart';
+import 'moments.dart';
 import 'records.dart';
 import 'story_store.dart';
 import 'traits.dart';
@@ -29,11 +30,11 @@ List<PromptMessage> buildPrompt({
   bool? locked,
   Profile profile = const Profile(),
   Facts now = const {},
+  List<Moment> earlier = const [],
+  List<Moment> outOfSight = const [],
   int contextTokens = 12000,
 }) {
   final you = persona.nameOr;
-  // A token is about four letters. Older messages are left out beyond this.
-  final historyLimit = contextTokens * 4;
   String fill(String text) => fillNames(text, card.name, you);
 
   final about = [
@@ -58,6 +59,15 @@ List<PromptMessage> buildPrompt({
     // Everything from here on changes often. Servers can reuse what's above.
     if (lore.isNotEmpty)
       '# Worth knowing\n${lore.map((entry) => entry.content).join('\n\n')}',
+    if (earlier.isNotEmpty)
+      '# What ${card.name} remembers from before\n'
+          'This happened before this story started, oldest first. '
+          '${card.name} knows it and brings it up only when it fits. If '
+          'things are different now, time has passed since.\n'
+          '${earlier.map((moment) => '- ${moment.text}').join('\n')}',
+    if (outOfSight.isNotEmpty)
+      '# Earlier in this story\n'
+          '${outOfSight.map((moment) => '- ${moment.text}').join('\n')}',
     if (now.isNotEmpty)
       '# Right now\nThe story has moved on since the beginning. Where this '
           'differs from anything above, this is what is true.\n'
@@ -70,14 +80,12 @@ List<PromptMessage> buildPrompt({
   ].map(fill).join('\n\n');
 
   final history = <PromptMessage>[];
-  var length = 0;
-  for (final message in messages.reversed) {
+  final from = firstInSight(messages, contextTokens);
+  for (final message in messages.sublist(from).reversed) {
     final text = message.fromUser
         ? _userText(message.parts)
         : fill(message.reply);
     if (text.isEmpty) continue;
-    length += text.length;
-    if (length > historyLimit && history.isNotEmpty) break;
     final role = message.fromUser ? 'user' : 'assistant';
     if (history.isNotEmpty && history.first.role == role) {
       // Some models refuse two messages in a row from the same side.
@@ -99,6 +107,17 @@ List<PromptMessage> buildPrompt({
 
 /// A quote that's something said, not a description.
 final _spoken = RegExp('["“”]');
+
+/// The first message that still fits. The ones before it aren't sent.
+int firstInSight(List<Message> messages, int contextTokens) {
+  // A token is about four letters.
+  var room = contextTokens * 4;
+  for (var at = messages.length - 1; at >= 0; at--) {
+    room -= noticedText(messages[at]).length;
+    if (room < 0 && at < messages.length - 1) return at + 1;
+  }
+  return 0;
+}
 
 Iterable<String> _sheet(CharacterCard card, Profile profile) sync* {
   for (final section in sheetSections) {

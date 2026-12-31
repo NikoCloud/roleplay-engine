@@ -56,9 +56,12 @@ class CardImporter {
       }
       onStep?.call();
     }
-    if (_stopped || profile.start != null) return;
-    profile = profile.withStart(await _start());
-    onStep?.call();
+    for (var at = 0; at < Profile.openingsOf(card); at++) {
+      if (_stopped) return;
+      if (profile.starts.containsKey(at)) continue;
+      profile = profile.withStart(at, await _start(at));
+      onStep?.call();
+    }
   }
 
   Future<List<CardRecord>> _collect(SheetSection section) async {
@@ -130,10 +133,14 @@ Be strict. Most cards leave several of these out. The quote alone must convince 
     return const TraitReading(null);
   }
 
-  Future<Facts> _start() async {
+  Future<Facts> _start(int opening) async {
+    final scene = card.greetings.elementAtOrNull(opening) ?? '';
     final answer = await _ask(
       '''
-How do things stand right when the story starts? The scenario and the first message count most.
+How do things stand right when this story starts? ${opening == 0 ? 'The scenario and this opening count most.' : 'It starts with another opening than the first message, maybe much later. Where they differ, only this opening is right.'}
+<opening>
+${scene.length > 6000 ? scene.substring(0, 6000) : scene}
+</opening>
 
 Answer with JSON only. Keep each value under ten words, and leave out anything the card doesn't say:
 {${[for (final MapEntry(:key, :value) in factNames.entries) '"$key": "$value"'].join(', ')}}''',
