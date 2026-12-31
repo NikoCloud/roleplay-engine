@@ -44,7 +44,13 @@ class ChatLook {
     );
   }
 
-  static const format = 'roleplay-engine-theme';
+  static const format = 'reciprocal-theme';
+
+  /// From before the app had its name.
+  static const _oldFormat = 'roleplay-engine-theme';
+
+  static bool isTheme(Map<String, Object?> json) =>
+      const [format, _oldFormat].contains(json['format']);
 
   /// The ones the app comes with, and what people see them called.
   static const fonts = {

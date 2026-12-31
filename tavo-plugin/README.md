@@ -1,6 +1,6 @@
-# Roleplay Engine Tavo plugin
+# ReciProcal Tavo plugin
 
-First-draft Tavo plugin pack for using Tavo as the roleplay-engine starting point.
+First-draft Tavo plugin pack for using Tavo as the ReciProcal starting point.
 
 ## Contents
 

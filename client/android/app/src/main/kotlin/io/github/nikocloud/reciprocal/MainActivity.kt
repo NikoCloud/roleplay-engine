@@ -1,4 +1,4 @@
-package io.github.nikocloud.roleplay_app
+package io.github.nikocloud.reciprocal
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
@@ -18,7 +18,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "roleplay_app/files")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "reciprocal/files")
             .setMethodCallHandler { call, result ->
                 if (call.method != "save") {
                     result.notImplemented()

@@ -7,11 +7,11 @@ import 'package:engine/engine.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:roleplay_app/app.dart';
-import 'package:roleplay_app/app_model.dart';
-import 'package:roleplay_app/chat_look.dart';
-import 'package:roleplay_app/starters.dart';
-import 'package:roleplay_app/widgets/attachments.dart';
+import 'package:reciprocal/app.dart';
+import 'package:reciprocal/app_model.dart';
+import 'package:reciprocal/chat_look.dart';
+import 'package:reciprocal/starters.dart';
+import 'package:reciprocal/widgets/attachments.dart';
 
 import 'helpers.dart';
 
@@ -112,6 +112,13 @@ void main() {
       expect(vault.value, isNot(contains('fresh')));
     },
   );
+
+  test('themes open with the old label and the new one', () {
+    const look = ChatLook(id: 'a', name: 'Mine');
+    expect(ChatLook.isTheme(look.toJson()), isTrue);
+    expect(ChatLook.isTheme({'format': 'roleplay-engine-theme'}), isTrue);
+    expect(ChatLook.isTheme({'format': 'other'}), isFalse);
+  });
 
   testWidgets('a chat picks its own model', (tester) async {
     final app = TestApp();
@@ -499,7 +506,7 @@ void main() {
       ..devicePixelRatio = 1
       ..physicalSize = phone;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(RoleplayApp(model: model));
+    await tester.pumpWidget(ReciprocalApp(model: model));
     await choose(tester, find.text('Settings'));
     await choose(tester, find.text('Statistics'));
     await tester.pageBack();

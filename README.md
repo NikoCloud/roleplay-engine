@@ -1,4 +1,4 @@
-# Roleplay Engine
+# ReciProcal
 
 **Status:** the app works on Windows and Android, with chat, memories and saves. The deeper parts of the design, such as places, story time and feelings, are still theory until they are built and tested. [What the app does now](client/README.md)
 

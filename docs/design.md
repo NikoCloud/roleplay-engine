@@ -1,4 +1,4 @@
-# Roleplay engine design
+# ReciProcal design
 
 Dec 29, 2026 · @John Rosado
 

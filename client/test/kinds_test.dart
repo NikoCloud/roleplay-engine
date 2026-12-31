@@ -1,7 +1,7 @@
 import 'package:engine/engine.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:roleplay_app/widgets/kinds.dart';
+import 'package:reciprocal/widgets/kinds.dart';
 
 void main() {
   void type(KindController box, String text, int caret) =>

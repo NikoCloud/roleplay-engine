@@ -124,7 +124,10 @@ class SaveExport {
       ..add(ArchiveFile.string('$fileName.json', layer)),
   );
 
-  static const _format = 'roleplay-engine-layer';
+  static const _format = 'reciprocal-layer';
+
+  /// From before the app had its name.
+  static const _oldFormat = 'roleplay-engine-layer';
   static const _version = 1;
 
   static bool _restores(_Line line, Message message) =>
@@ -370,7 +373,9 @@ class SaveExport {
   static Map<String, Object?>? _layerIn(Uint8List bytes) {
     try {
       return switch (jsonDecode(_decode(bytes) ?? '')) {
-        final Map<String, Object?> json when json['format'] == _format => json,
+        final Map<String, Object?> json
+            when const [_format, _oldFormat].contains(json['format']) =>
+          json,
         _ => null,
       };
     } on FormatException {

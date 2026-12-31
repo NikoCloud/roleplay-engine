@@ -14,5 +14,5 @@ Future<void> main() async {
     vault: const SystemVault(),
   );
   await model.load();
-  runApp(RoleplayApp(model: model));
+  runApp(ReciprocalApp(model: model));
 }

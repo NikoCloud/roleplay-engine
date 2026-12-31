@@ -26,7 +26,7 @@ class ThemesScreen extends StatelessWidget {
 
   Future<void> _import(BuildContext context, AppModel app) async {
     for (final (:name, :json) in await pickJson(context, 'Themes')) {
-      if (json is Map<String, Object?> && json['format'] == ChatLook.format) {
+      if (json is Map<String, Object?> && ChatLook.isTheme(json)) {
         app.saveTheme(ChatLook.fromJson({...json, 'id': ''}));
       } else if (context.mounted) {
         say(context, "$name isn't a theme.");

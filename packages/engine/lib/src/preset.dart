@@ -81,7 +81,7 @@ class Preset {
     );
   }
 
-  static const format = 'roleplay-engine-preset';
+  static const format = 'reciprocal-preset';
 
   final String name;
   final String id;

@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:roleplay_app/app.dart';
-import 'package:roleplay_app/app_model.dart';
+import 'package:reciprocal/app.dart';
+import 'package:reciprocal/app_model.dart';
 
 class MemoryVault implements Vault {
   String? value;
@@ -78,7 +78,7 @@ class TestApp {
       ..devicePixelRatio = 1
       ..physicalSize = size;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(RoleplayApp(model: model));
+    await tester.pumpWidget(ReciprocalApp(model: model));
   }
 
   Future<void> connect() => model.connect(

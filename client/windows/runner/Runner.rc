@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "io.github.nikocloud" "\0"
-            VALUE "FileDescription", "roleplay_app" "\0"
+            VALUE "FileDescription", "ReciProcal" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "roleplay_app" "\0"
+            VALUE "InternalName", "reciprocal" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 io.github.nikocloud. All rights reserved." "\0"
-            VALUE "OriginalFilename", "roleplay_app.exe" "\0"
-            VALUE "ProductName", "roleplay_app" "\0"
+            VALUE "OriginalFilename", "reciprocal.exe" "\0"
+            VALUE "ProductName", "ReciProcal" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

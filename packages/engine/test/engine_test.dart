@@ -221,6 +221,36 @@ void main() {
       }
     });
 
+    test('a lock from before the app had its name still holds', () {
+      CharacterCard locked(Map<String, Object?> extensions) =>
+          CharacterCard.fromJson(
+            jsonEncode({
+              'data': {
+                'name': 'Kim',
+                'description': 'Age: 34.',
+                'extensions': extensions,
+              },
+            }),
+          );
+      const minor = {'locked_as': 'minor'}, adult = {'locked_as': 'adult'};
+      for (final extensions in [
+        {'roleplay_engine': minor},
+        {'reciprocal': minor},
+        {'roleplay_engine': minor, 'reciprocal': adult},
+        {'roleplay_engine': adult, 'reciprocal': minor},
+      ]) {
+        final card = locked(extensions);
+        expect(card.ageStatus, AgeStatus.minor);
+        final edited = CharacterCard.write(
+          from: card,
+          name: 'Kim',
+          description: 'Age: 40.',
+        );
+        expect(edited.ageStatus, AgeStatus.minor);
+      }
+      expect(locked({'reciprocal': adult}).ageStatus, AgeStatus.adult);
+    });
+
     test('a new adult is unlocked', () {
       final card = CharacterCard.write(name: 'A', description: 'Age: 25');
       expect(card.ageStatus, AgeStatus.adult);

@@ -5,7 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const _files = MethodChannel('roleplay_app/files');
+const _files = MethodChannel('reciprocal/files');
 
 /// Asks where to put a file and writes it. False when the user backs out.
 Future<bool> saveFileAs(

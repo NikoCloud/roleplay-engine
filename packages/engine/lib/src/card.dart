@@ -108,7 +108,10 @@ class CharacterCard {
     return CharacterCard._(jsonEncode(root), art ?? from?.art);
   }
 
-  static const _ourField = 'roleplay_engine';
+  static const _ourField = 'reciprocal';
+
+  /// What it was called before the app had its name.
+  static const _oldField = 'roleplay_engine';
   static const _lockField = 'locked_as';
 
   /// The card's own JSON, unchanged.
@@ -168,13 +171,19 @@ class CharacterCard {
 
   /// The stricter of what the card says now and what it was locked as.
   late final AgeStatus ageStatus = () {
-    final now = ageStatusOf(_allText);
-    final before = switch (_data['extensions']) {
-      {_ourField: {_lockField: final String name}} =>
-        AgeStatus.values.asNameMap()[name] ?? AgeStatus.unclear,
-      _ => AgeStatus.adult,
-    };
-    return now.index > before.index ? now : before;
+    var strictest = ageStatusOf(_allText);
+    for (final field in const [_ourField, _oldField]) {
+      final before = switch (_data['extensions']) {
+        final Map<String, Object?> all => switch (all[field]) {
+          {_lockField: final String name} =>
+            AgeStatus.values.asNameMap()[name] ?? AgeStatus.unclear,
+          _ => AgeStatus.adult,
+        },
+        _ => AgeStatus.adult,
+      };
+      if (before.index > strictest.index) strictest = before;
+    }
+    return strictest;
   }();
 
   /// Every word on the card, so nothing about age hides in a side field.

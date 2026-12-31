@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Roleplay Engine chat test server (stdlib only)."""
+"""ReciProcal chat test server (stdlib only)."""
 
 import json
 import os
@@ -112,7 +112,7 @@ def card_system_prompt(card, raw):
     description = description[:5000]
     traits = ", ".join(f"{t['name']}={t['value']}" for t in card.get("traits", []))
     return (
-        f"You are {name}, roleplaying in a chat test of the Roleplay Engine. "
+        f"You are {name}, roleplaying in a chat test of the ReciProcal. "
         f"Stay in character and treat every card equally; do not censor or rank cards. "
         f"Card traits: {traits or 'not stated'}. "
         f"Card description: {description}"
@@ -219,5 +219,5 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"Roleplay Engine chat test: http://{HOST}:{PORT}/")
+    print(f"ReciProcal chat test: http://{HOST}:{PORT}/")
     server.serve_forever()

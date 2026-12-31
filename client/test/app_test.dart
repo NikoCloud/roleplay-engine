@@ -7,8 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:roleplay_app/app_model.dart';
-import 'package:roleplay_app/starters.dart';
+import 'package:reciprocal/app_model.dart';
+import 'package:reciprocal/starters.dart';
 
 import 'helpers.dart';
 

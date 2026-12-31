@@ -91,7 +91,7 @@ class _StorageScreenState extends State<StorageScreen> {
       try {
         await backup.cast<List<int>>().pipe(incoming.openWrite());
         final next = await app.restore();
-        if (mounted) RoleplayApp.restart(context, next);
+        if (mounted) ReciprocalApp.restart(context, next);
       } finally {
         if (incoming.existsSync()) incoming.deleteSync();
       }

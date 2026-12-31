@@ -60,7 +60,7 @@ class FlutterSecureStorageWindows extends FlutterSecureStoragePlatform {
   static void registerWith() =>
       FlutterSecureStoragePlatform.instance = FlutterSecureStorageWindows();
 
-  static String _nameOf(String key) => 'Roleplay Engine/$key';
+  static String _nameOf(String key) => 'ReciProcal/$key';
 
   @override
   Future<void> write({
