@@ -5,9 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_model.dart';
+import '../look.dart';
 import '../widgets/common.dart';
 import '../widgets/kinds.dart';
 import 'connect_screen.dart';
+import 'personas_screen.dart';
+import 'settings_screen.dart';
 
 Future<void> openChat(BuildContext context, int chatId, int characterId) =>
     Navigator.push(
@@ -17,7 +20,8 @@ Future<void> openChat(BuildContext context, int chatId, int characterId) =>
       ),
     );
 
-class ChatScreen extends StatefulWidget {
+/// A chat in its character's colors, menus included.
+class ChatScreen extends StatelessWidget {
   const ChatScreen({
     required this.chatId,
     required this.characterId,
@@ -28,15 +32,29 @@ class ChatScreen extends StatefulWidget {
   final int characterId;
 
   @override
-  State<ChatScreen> createState() => _ChatScreenState();
+  Widget build(BuildContext context) => Theme(
+    data: chatTheme(AppScope.of(context).colorsOf(characterId)),
+    child: _Chat(chatId: chatId, characterId: characterId),
+  );
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _Chat extends StatefulWidget {
+  const _Chat({required this.chatId, required this.characterId});
+
+  final int chatId;
+  final int characterId;
+
+  @override
+  State<_Chat> createState() => _ChatState();
+}
+
+class _ChatState extends State<_Chat> {
   static const _newest = ValueKey('newest');
 
   final _text = KindController();
   final _scroll = ScrollController();
   ChatSession? _open;
+  StreamSubscription<String>? _suggesting;
   late AppModel _app;
 
   /// Messages up to this one were here when the chat opened.
@@ -54,7 +72,8 @@ class _ChatScreenState extends State<ChatScreen> {
       chatId: widget.chatId,
       card: _app.card(widget.characterId),
       connection: () => _app.connection,
-      userName: () => _app.userName,
+      persona: () => _app.persona,
+      settings: () => _app.replies,
       client: _app.client,
     );
     if (chat.messages.isNotEmpty) _lastOld = chat.messages.last.id;
@@ -63,6 +82,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    unawaited(_suggesting?.cancel());
     _open?.close();
     // Refreshes the chat list once this screen is gone.
     scheduleMicrotask(_app.chatChanged);
@@ -86,53 +106,134 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _send() {
     final parts = _text.parts;
-    if (_chat.busy || parts.isEmpty) return;
+    if (_working || parts.isEmpty) return;
     if (_chat.send(parts)) {
       _text.clear();
       _toBottom();
     }
   }
 
-  Future<void> _options(Message message) async {
-    if (_chat.busy) return;
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final (name, icon) in const [
-              ('Copy', Icons.copy),
-              ('Edit', Icons.edit_outlined),
-              ('Delete', Icons.delete_outline),
-            ])
-              ListTile(
-                leading: Icon(icon),
-                title: Text(name),
-                onTap: () => Navigator.pop(context, name),
-              ),
-          ],
-        ),
+  void _options(Message message) {
+    if (_working) return;
+    showChoices(context, [
+      (
+        icon: Icons.copy,
+        name: 'Copy',
+        action: () => Clipboard.setData(ClipboardData(text: message.plainText)),
       ),
-    );
-    if (!mounted) return;
-    switch (choice) {
-      case 'Copy':
-        await Clipboard.setData(ClipboardData(text: message.plainText));
-      case 'Edit':
-        await showDialog<void>(
+      (
+        icon: Icons.edit_outlined,
+        name: 'Edit',
+        action: () => showDialog<void>(
           context: context,
           builder: (_) => _EditDialog(chat: _chat, message: message),
-        );
-      case 'Delete':
-        _chat.delete(message);
+        ),
+      ),
+      (
+        icon: Icons.call_split,
+        name: 'Branch from here',
+        action: () {
+          final branch = _app.copyChat(widget.chatId, upTo: message.id);
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  ChatScreen(chatId: branch, characterId: widget.characterId),
+            ),
+          );
+        },
+      ),
+      (
+        icon: Icons.delete_outline,
+        name: 'Delete',
+        action: () => _chat.delete(message),
+      ),
+    ]);
+  }
+
+  void _tools() {
+    final replied = _chat.messages.isNotEmpty && !_chat.messages.last.fromUser;
+    showChoices(context, [
+      (
+        icon: Icons.auto_awesome_outlined,
+        name: 'Write my next message',
+        action: _suggest,
+      ),
+      if (replied)
+        (
+          icon: Icons.keyboard_double_arrow_right,
+          name: 'Continue their reply',
+          action: _chat.continueReply,
+        ),
+      (
+        icon: Icons.push_pin_outlined,
+        name: 'Something to keep in mind',
+        action: _editNote,
+      ),
+    ]);
+  }
+
+  /// Adds a message to the text box to look over. It's never sent by itself.
+  void _suggest() {
+    final typed = _text.parts;
+    void done([Object? error]) {
+      if (!mounted) return;
+      setState(() => _suggesting = null);
+      if (error == null) return;
+      _text.load(typed);
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          content: Text(
+            error is ModelException
+                ? error.message
+                : "That didn't work. Try again.",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
     }
+
+    setState(() {
+      _suggesting = _chat.suggest().listen(
+        (text) => _text.load([...typed, ...partsFromText(text)]),
+        onError: done,
+        onDone: done,
+        cancelOnError: true,
+      );
+    });
+  }
+
+  Future<void> _editNote() async {
+    final note = await askForText(
+      context,
+      title: 'Keep in mind',
+      value: _app.store.chatNote(widget.chatId),
+      hint: 'For example: keep replies short. It is winter.',
+      lines: 4,
+    );
+    if (note == null) return;
+    _app.store.setChatNote(widget.chatId, note);
+    if (mounted) setState(() {});
+  }
+
+  bool get _working => _chat.busy || _suggesting != null;
+
+  void _stop() {
+    unawaited(_suggesting?.cancel());
+    setState(() => _suggesting = null);
+    if (_chat.busy) _chat.stop();
   }
 
   Widget _bubble(Message message) {
     final last = message.id == _chat.messages.last.id;
     // While rerolling, the new version is shown in place of the old one.
-    final rewriting = _chat.rerolling == message.id;
+    final rewriting = _chat.rewriting == message.id;
     return Column(
       crossAxisAlignment: message.fromUser
           ? CrossAxisAlignment.end
@@ -145,14 +246,18 @@ class _ChatScreenState extends State<ChatScreen> {
               ? _Reply(_chat.draft!)
               : message.fromUser
               ? _UserText(message.parts)
-              : _Reply(fillNames(message.reply, _chat.card.name, _userName)),
+              : _Reply(
+                  fillNames(
+                    message.reply,
+                    _chat.card.name,
+                    _app.persona.nameOr,
+                  ),
+                ),
         ),
-        if (last && !message.fromUser && !_chat.busy) _versions(message),
+        if (last && !message.fromUser && !_working) _versions(message),
       ],
     );
   }
-
-  String get _userName => _app.userName.isEmpty ? 'you' : _app.userName;
 
   Widget _versions(Message message) => Container(
     margin: const EdgeInsets.only(left: 8, bottom: 4),
@@ -185,6 +290,11 @@ class _ChatScreenState extends State<ChatScreen> {
           icon: const Icon(Icons.refresh),
           onPressed: _chat.reroll,
         ),
+        IconButton(
+          tooltip: 'Continue',
+          icon: const Icon(Icons.keyboard_double_arrow_right),
+          onPressed: _chat.continueReply,
+        ),
       ],
     ),
   );
@@ -196,31 +306,86 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final message in _chat.messages) {
       (message.id <= _lastOld ? old : recent).add(message);
     }
-    // The art is behind everything, so the chat is always dark.
-    return Theme(
-      data: ThemeData.dark(),
-      child: Scaffold(
-        extendBodyBehindAppBar: true,
-        appBar: AppBar(
-          backgroundColor: Colors.black54,
-          title: Text(_chat.card.name),
-          actions: [
-            IconButton(
-              tooltip: 'Undo the last change',
-              icon: const Icon(Icons.undo),
-              onPressed: _chat.canUndo ? _chat.undo : null,
+    final look = _app.look;
+    // On a wide window the art stands beside the story instead of behind it.
+    final width = MediaQuery.sizeOf(context).width;
+    final side = look.showArt && width >= 900 ? width * 0.38 : 0.0;
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      endDrawer: _ChatPanel(chat: _chat, onNote: _editNote),
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Color(0xD9000000), Color(0x00000000)],
+            ),
+          ),
+          child: SizedBox.expand(),
+        ),
+        title: Text(_chat.card.name),
+        actions: [
+          IconButton(
+            tooltip: 'Undo the last change',
+            icon: const Icon(Icons.undo),
+            onPressed: _chat.canUndo ? _chat.undo : null,
+          ),
+          Builder(
+            builder: (context) => IconButton(
+              tooltip: 'Chat settings',
+              icon: const Icon(Icons.tune),
+              onPressed: Scaffold.of(context).openEndDrawer,
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (side > 0)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: side,
+                height: double.infinity,
+                child: ShaderMask(
+                  blendMode: BlendMode.dstIn,
+                  shaderCallback: (area) => const LinearGradient(
+                    stops: [0.7, 1],
+                    colors: [Colors.black, Colors.transparent],
+                  ).createShader(area),
+                  child: CharacterArt(card: _chat.card, letterSize: 180),
+                ),
+              ),
+            )
+          else if (look.showArt) ...[
+            CharacterArt(card: _chat.card, letterSize: 180),
+            // The face stays clear, and the words get the darker part.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.15, 0.7],
+                  colors: [
+                    Colors.black.withValues(alpha: look.dim * 0.6),
+                    Colors.black.withValues(
+                      alpha: (look.dim + 0.25).clamp(0, 1),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
-        ),
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            CharacterArt(card: _chat.card, letterSize: 120),
-            const ColoredBox(color: Color(0x66000000)),
-            SafeArea(
+          Padding(
+            padding: EdgeInsets.only(left: side),
+            child: SafeArea(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 820),
+                  constraints: const BoxConstraints(maxWidth: 780),
                   child: Column(
                     children: [
                       Expanded(
@@ -243,7 +408,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 children: [
                                   for (final message in recent)
                                     _bubble(message),
-                                  if (_chat.busy && _chat.rerolling == null)
+                                  if (_chat.busy && _chat.rewriting == null)
                                     Align(
                                       alignment: Alignment.centerLeft,
                                       child: _Bubble(
@@ -265,15 +430,19 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _notice() => Container(
-    color: Colors.black87,
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+    margin: const EdgeInsets.symmetric(horizontal: 8),
+    padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+    decoration: BoxDecoration(
+      color: const Color(0xF0000000),
+      borderRadius: BorderRadius.circular(16),
+    ),
     child: Row(
       children: [
         Expanded(child: Text(_chat.problem ?? 'No reply yet.')),
@@ -295,8 +464,12 @@ class _ChatScreenState extends State<ChatScreen> {
   );
 
   Widget _composer() => Container(
-    color: const Color(0xCC000000),
-    padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+    margin: const EdgeInsets.all(8),
+    padding: const EdgeInsets.all(8),
+    decoration: BoxDecoration(
+      color: const Color(0xEB0E1218),
+      borderRadius: BorderRadius.circular(22),
+    ),
     child: Column(
       children: [
         KindButtons(controller: _text),
@@ -304,6 +477,11 @@ class _ChatScreenState extends State<ChatScreen> {
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
+            IconButton(
+              tooltip: 'More',
+              icon: const Icon(Icons.add),
+              onPressed: _working ? null : _tools,
+            ),
             Expanded(
               child: CallbackShortcuts(
                 bindings: {
@@ -323,6 +501,7 @@ class _ChatScreenState extends State<ChatScreen> {
                   listenable: _text,
                   builder: (context, _) => TextField(
                     controller: _text,
+                    readOnly: _suggesting != null,
                     minLines: 1,
                     maxLines: 6,
                     textCapitalization: TextCapitalization.sentences,
@@ -334,7 +513,6 @@ class _ChatScreenState extends State<ChatScreen> {
                         PartKind.thought => 'Think it. They never see this.',
                         PartKind.direction => 'Guide the scene',
                       },
-                      border: const OutlineInputBorder(),
                       isDense: true,
                     ),
                   ),
@@ -342,11 +520,11 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            _chat.busy
+            _working
                 ? IconButton.filled(
                     tooltip: 'Stop',
                     icon: const Icon(Icons.stop),
-                    onPressed: _chat.stop,
+                    onPressed: _stop,
                   )
                 : IconButton.filled(
                     tooltip: 'Send',
@@ -367,17 +545,32 @@ class _Bubble extends StatelessWidget {
   final Widget child;
   final VoidCallback? onOptions;
 
+  /// The corner nearest the speaker is sharper.
+  BorderRadius get _shape => BorderRadius.circular(20).copyWith(
+    bottomLeft: fromUser ? null : const Radius.circular(6),
+    bottomRight: fromUser ? const Radius.circular(6) : null,
+  );
+
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.fromLTRB(fromUser ? 40 : 8, 4, fromUser ? 8 : 40, 4),
     child: Material(
-      color: fromUser ? const Color(0xD0202A38) : const Color(0xC0000000),
-      borderRadius: BorderRadius.circular(16),
+      color: fromUser
+          ? Color.lerp(
+              const Color(0xFF10141B),
+              Theme.of(context).colorScheme.primaryContainer,
+              0.45,
+            )!.withValues(alpha: 0.9)
+          : const Color(0xCC0B0E13),
+      borderRadius: _shape,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: _shape,
         onLongPress: onOptions,
         onSecondaryTap: onOptions,
-        child: Padding(padding: const EdgeInsets.all(12), child: child),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: child,
+        ),
       ),
     ),
   );
@@ -391,7 +584,7 @@ class _UserText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text.rich(
     TextSpan(
-      style: const TextStyle(fontSize: 16, height: 1.4),
+      style: _storyStyle(context),
       children: [
         for (final (index, part) in parts.indexed)
           TextSpan(
@@ -423,7 +616,7 @@ class _Reply extends StatelessWidget {
     final pieces = text.split('*');
     return Text.rich(
       TextSpan(
-        style: const TextStyle(fontSize: 16, height: 1.4, color: Colors.white),
+        style: _storyStyle(context),
         children: [
           for (final (index, piece) in pieces.indexed)
             TextSpan(
@@ -468,37 +661,115 @@ class _EditDialogState extends State<_EditDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => Theme(
-    data: ThemeData.dark(),
-    child: AlertDialog(
-      title: const Text('Edit message'),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.message.fromUser) ...[
-                KindButtons(controller: _parts),
-                const SizedBox(height: 8),
-              ],
-              TextField(
-                controller: widget.message.fromUser ? _parts : _reply,
-                autofocus: true,
-                maxLines: null,
-                decoration: const InputDecoration(border: OutlineInputBorder()),
-              ),
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Edit message'),
+    content: SizedBox(
+      width: 520,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.message.fromUser) ...[
+              KindButtons(controller: _parts),
+              const SizedBox(height: 8),
             ],
-          ),
+            TextField(
+              controller: widget.message.fromUser ? _parts : _reply,
+              autofocus: true,
+              maxLines: null,
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
-      ],
     ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _save, child: const Text('Save')),
+    ],
   );
+}
+
+TextStyle _storyStyle(BuildContext context) => TextStyle(
+  fontFamily: storyFont,
+  fontSize: AppScope.of(context).look.storySize,
+  height: 1.55,
+  color: Colors.white,
+);
+
+/// Everything about this one chat, from the button at the top right.
+class _ChatPanel extends StatelessWidget {
+  const _ChatPanel({required this.chat, required this.onNote});
+
+  final ChatSession chat;
+  final VoidCallback onNote;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = AppScope.of(context);
+    final note = app.store.chatNote(chat.chatId);
+    final heading = Theme.of(context).textTheme.titleLarge;
+    const sides = EdgeInsets.symmetric(horizontal: 20);
+    return Drawer(
+      width: 340,
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('This chat', style: heading),
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.push_pin_outlined),
+              title: const Text('Keep in mind'),
+              subtitle: Text(
+                note.isEmpty ? 'Nothing yet' : note,
+                maxLines: 4,
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: onNote,
+            ),
+            if (chat.card.lorebook.isNotEmpty)
+              ListTile(
+                contentPadding: sides,
+                leading: const Icon(Icons.menu_book_outlined),
+                title: const Text('Lore in the last reply'),
+                subtitle: Text(
+                  chat.usedLore.isEmpty
+                      ? 'None of ${chat.card.lorebook.length}'
+                      : chat.usedLore.map((entry) => entry.name).join(', '),
+                ),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+              child: Text('Every chat', style: heading),
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.person_outline),
+              title: const Text('You are'),
+              subtitle: Text(
+                app.persona.name.isEmpty ? 'No name yet' : app.persona.name,
+              ),
+              onTap: () => openPersonas(context),
+            ),
+            ListTile(
+              contentPadding: sides,
+              leading: const Icon(Icons.memory),
+              title: const Text('Model'),
+              subtitle: Text(app.connection?.model ?? 'Not connected'),
+              onTap: () => openConnect(context),
+            ),
+            const LookControls(),
+            const SizedBox(height: 12),
+            const ReplyControls(),
+          ],
+        ),
+      ),
+    );
+  }
 }

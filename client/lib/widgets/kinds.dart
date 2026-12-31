@@ -33,6 +33,11 @@ extension KindLook on PartKind {
 /// A text box that remembers which kind every letter was typed as.
 class KindController extends TextEditingController {
   KindController([List<MessagePart> parts = const []]) {
+    load(parts);
+  }
+
+  /// Replaces everything with [parts].
+  void load(List<MessagePart> parts) {
     final all = <PartKind>[];
     final text = StringBuffer();
     for (final part in parts) {
@@ -40,11 +45,12 @@ class KindController extends TextEditingController {
       text.write(piece);
       all.addAll(List.filled(piece.length, part.kind));
     }
+    // First, because setting the text redraws the box.
+    _kinds = all;
     super.value = TextEditingValue(
       text: '$text',
       selection: TextSelection.collapsed(offset: text.length),
     );
-    _kinds = all;
   }
 
   List<PartKind> _kinds = [];
@@ -166,14 +172,14 @@ class _KindButton extends StatelessWidget {
       // Keeps the keyboard open while switching.
       canRequestFocus: false,
       onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       child: Container(
         height: 52,
         margin: const EdgeInsets.symmetric(horizontal: 2),
         decoration: BoxDecoration(
           color: on ? kind.color.withValues(alpha: 0.2) : null,
-          border: Border.all(color: on ? kind.color : Colors.white24),
-          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: on ? kind.color : Colors.transparent),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: FittedBox(
           fit: BoxFit.scaleDown,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_model.dart';
+import 'look.dart';
 import 'shell.dart';
 
 class RoleplayApp extends StatelessWidget {
@@ -12,13 +13,15 @@ class RoleplayApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return AppScope(
       model: model,
-      // Stock colors until the app has its own look.
-      child: MaterialApp(
-        title: 'Roleplay Engine',
-        debugShowCheckedModeBanner: false,
-        theme: ThemeData(),
-        darkTheme: ThemeData.dark(),
-        home: const AppShell(),
+      child: Builder(
+        builder: (context) => MaterialApp(
+          title: 'Roleplay Engine',
+          debugShowCheckedModeBanner: false,
+          theme: appTheme(Brightness.light),
+          darkTheme: appTheme(Brightness.dark),
+          themeMode: AppScope.of(context).look.mode,
+          home: const AppShell(),
+        ),
       ),
     );
   }

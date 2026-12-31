@@ -1,6 +1,7 @@
 import 'package:engine/engine.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:roleplay_app/app_model.dart';
 import 'package:roleplay_app/starters.dart';
 
 import 'helpers.dart';
@@ -36,7 +37,10 @@ void main() {
 
       await tester.tap(find.text('Pick a character'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Add a starter character'));
+      final meet = find.textContaining('Meet ${starter.name}');
+      await tester.ensureVisible(meet);
+      await tester.pumpAndSettle();
+      await tester.tap(meet);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text(starter.name));
       await tester.tap(find.text(starter.name));
@@ -176,7 +180,152 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(starter.name));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Something to keep in mind'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Chat settings'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('chats can be pinned, renamed and copied', (tester) async {
+    final app = TestApp();
+    final id = app.model.addCharacter(starter);
+    app.model
+      ..startChat(id)
+      ..renameChat(app.model.startChat(id), 'Newer');
+    await app.open(tester, phone);
+
+    await tester.tap(find.byTooltip('Options for ${starter.name}'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'First night');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Options for First night'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pin to the top'));
+    await tester.pumpAndSettle();
+    expect(app.model.store.chats().first.title, 'First night');
+
+    await tester.tap(find.byTooltip('Options for First night'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Make a copy'));
+    await tester.pumpAndSettle();
+    expect(find.text('First night'), findsNWidgets(2));
+  });
+
+  testWidgets('a suggestion joins what was typed, and is not sent', (
+    tester,
+  ) async {
+    final app = TestApp();
+    await app.connect();
+    final chat = app.model.startChat(app.model.addCharacter(starter));
+    await app.open(tester, phone);
+    await tester.tap(find.text(starter.name));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Well.');
+    app.words = ['*sits* ', 'Tea, please.'];
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Write my next message'));
+    await tester.pumpAndSettle();
+    expect(find.text('Well. sits Tea, please.'), findsOneWidget);
+    expect(app.model.store.messages(chat), hasLength(1));
+
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pumpAndSettle();
+    expect(app.model.store.messages(chat)[1].parts, const [
+      MessagePart(PartKind.speech, 'Well.'),
+      MessagePart(PartKind.action, 'sits'),
+      MessagePart(PartKind.speech, 'Tea, please.'),
+    ]);
+  });
+
+  testWidgets('a branch opens with the story up to there', (tester) async {
+    final app = TestApp();
+    final chat = app.model.startChat(app.model.addCharacter(starter));
+    app.model.store
+      ..addMessage(
+        chat,
+        1,
+        Message.user(const [MessagePart(PartKind.speech, 'Before')]),
+      )
+      ..addMessage(chat, 1, Message.character(['After']));
+    await app.open(tester, phone);
+    await tester.tap(find.text(starter.name));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('Before'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Branch from here'));
+    await tester.pumpAndSettle();
+    expect(find.text('Before'), findsOneWidget);
+    expect(find.text('After'), findsNothing);
+    expect(app.model.store.messages(chat), hasLength(3));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('making a character, then a persona', (tester) async {
+    final app = TestApp();
+    await app.open(tester, phone);
+    await tester.tap(find.text('Characters'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Make a character'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Give them a name first.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).at(0), 'Ilse');
+    await tester.enterText(find.byType(TextField).at(1), 'Age: 41. A pilot.');
+
+    // Going back by accident doesn't lose it.
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ilse'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('A pilot.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Personas'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New persona'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Sam');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(app.model.persona.name, 'Sam');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('choices are still there after a restart', (tester) async {
+    final app = TestApp();
+    app.model
+      ..look = app.model.look.copyWith(storySize: 22, showArt: false)
+      ..replies = const ReplySettings(temperature: 0.8, maxTokens: 300)
+      ..savePersonas(const [Persona(name: 'A'), Persona(name: 'B')], 1);
+    final again = AppModel(
+      store: app.model.store,
+      vault: app.vault,
+      finder: NoServers(),
+      client: app.model.client,
+    );
+    expect(again.look.storySize, 22);
+    expect(again.look.showArt, isFalse);
+    expect(again.replies.temperature, 0.8);
+    expect(again.replies.maxTokens, 300);
+    expect(again.persona.name, 'B');
   });
 
   testWidgets('resizing keeps the open place', (tester) async {
@@ -186,6 +335,6 @@ void main() {
     tester.view.physicalSize = phone;
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
-    expect(find.text('Your name in stories'), findsOneWidget);
+    expect(find.text('Personas'), findsOneWidget);
   });
 }
