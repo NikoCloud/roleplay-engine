@@ -46,6 +46,13 @@ After the first milestone:
 - [Card importer spec](docs/importer-spec.md)
 - [Parameter and trait matching](docs/parameter-trait-matching.md)
 
+## Where things live
+
+- `client/`: the app, in Flutter, for Windows and Android
+- `packages/engine/`: the engine, in plain Dart
+- `app/`: the older chat test page
+- `tavo-plugin/`: the older Tavo draft
+
 ## Chat test app
 
 Run the stdlib Python server from the repo root:
