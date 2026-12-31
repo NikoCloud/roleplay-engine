@@ -127,6 +127,31 @@ void main() {
       expect(loaded.greetingsOf(mara), profile.greetingsOf(mara));
     });
 
+    test('an opening someone waits for goes first', () async {
+      server.answer = (_) => '{"1":"action"}';
+      final mara = card(['She waves.', 'She runs.', 'She hides.']);
+      final importer = CardImporter(
+        card: mara,
+        connection: ModelConnection(address: server.address, model: 'tiny'),
+        client: ModelClient(),
+      )..want(2);
+      await importer.run(
+        onlyOpenings: true,
+        onStep: () {
+          if (importer.profile.openings.length == 1) importer.want(1);
+        },
+      );
+      expect(importer.profile.openings.keys, [2, 1, 0]);
+
+      final one = CardImporter(
+        card: mara,
+        connection: ModelConnection(address: server.address, model: 'tiny'),
+        client: ModelClient(),
+      )..want(1);
+      await one.run(onlyWanted: true);
+      expect(one.profile.openings.keys, [1]);
+    });
+
     test('a useless answer leaves it to the marks', () async {
       server.answer = (_) => 'No idea.';
       final mara = card(['She waves. "Hi."']);
@@ -147,6 +172,22 @@ void main() {
       );
       expect(wrong.greetingsOf(before).first, 'She waves.');
     });
+  });
+
+  test('dice in an opening keep how they fell', () {
+    final store = StoryStore.inMemory();
+    addTearDown(store.close);
+    final mara = card(['She rolls {{roll:1d999999}}. "Ha!"']);
+    final id = store.addCharacter(mara);
+    final chat = store.startChat(id, greetings: mara.greetings);
+    String now() => store.messages(chat).single.reply;
+    const sorted = '*She rolls {{roll:1d999999}}.* "Ha!"';
+    store.sortOpenings(id, [sorted]);
+    final first = now();
+    expect(first, matches(RegExp(r'^\*She rolls \d+\.\* "Ha!"$')));
+    store.sortOpenings(id, [sorted]);
+    expect(now(), first);
+    expect(madeFrom('{{random:a,b}}', 'Anything', plainly: true), isFalse);
   });
 
   test('sorted openings reach chats where nothing was said yet', () {

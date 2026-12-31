@@ -127,9 +127,11 @@ class CharacterPage extends StatelessWidget {
 
   String _known(AppModel app, CharacterCard card) {
     if (app.isReading(id)) return 'Reading the card';
-    final left = app.profile(id).leftFor(card);
-    if (left == 0) return 'Ready, and used instead of the card';
-    return left == Profile.questionsFor(card) ? 'Not read yet' : 'Partly read';
+    final profile = app.profile(id);
+    if (profile.leftFor(card) == 0) {
+      return 'Ready, and used instead of the card';
+    }
+    return profile.asked.isEmpty ? 'Not read yet' : 'Partly read';
   }
 
   Widget _about(

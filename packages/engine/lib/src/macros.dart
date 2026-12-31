@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'text_kinds.dart';
+
 /// Fills in dice, picks and dates, such as {{roll:2d6+1}}, {{random:a,b}} and
 /// {{date}}. Names stay as they are, for [fillNames].
 ///
@@ -32,6 +34,37 @@ final _macro = RegExp(
   r'\{\{\s*(//|[a-z]+)\s*(:{1,2}[^{}]*|[^{}]*)\}\}',
   caseSensitive: false,
 );
+
+/// Whether [text] is [template], with anything in the place of its dice, picks
+/// and dates. With [plainly], marks and spaces don't count.
+bool madeFrom(String template, String text, {bool plainly = false}) {
+  if (plainly) text = wordsOf(text);
+  final fixed = <String>[];
+  var from = 0;
+  void keep(int to) {
+    final part = template.substring(from, to);
+    fixed.add(plainly ? wordsOf(part) : part);
+  }
+
+  for (final match in _macro.allMatches(template)) {
+    if (!_filled.contains(match[1]!.toLowerCase())) continue;
+    keep(match.start);
+    from = match.end;
+  }
+  keep(template.length);
+  if (fixed.length == 1) return fixed.single == text;
+  // Nothing but dice would fit any text.
+  if (fixed.every((part) => part.trim().isEmpty)) return false;
+  return RegExp(
+    '^${fixed.map(RegExp.escape).join('.*?')}\$',
+    dotAll: true,
+  ).hasMatch(text);
+}
+
+const _filled = {
+  'roll', 'dice', 'random', 'pick', 'date', 'time', 'weekday', //
+  'isodate', 'newline', '//',
+};
 
 String? _roll(String text, Random random) {
   final dice = RegExp(

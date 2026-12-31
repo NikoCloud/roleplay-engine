@@ -11,6 +11,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'chat_look.dart';
 import 'languages.dart';
 import 'look.dart';
+import 'starters.dart';
 
 /// Where the connection and its key are kept.
 abstract interface class Vault {
@@ -616,8 +617,12 @@ class AppModel extends ChangeNotifier {
 
   /// Lets the model sort the card, or whatever part of it is still open.
   /// With an [opening], only the openings are sorted, that one first.
-  Future<void> readCharacter(int id, {int? opening}) async {
-    final model = connection;
+  Future<void> readCharacter(
+    int id, {
+    int? opening,
+    ModelConnection? using,
+  }) async {
+    final model = using ?? connection;
     if (model == null || isReading(id)) return;
     final reader = _readers[id] = CardImporter(
       card: card(id),
@@ -625,12 +630,14 @@ class AppModel extends ChangeNotifier {
       client: client,
       profile: profile(id),
     );
+    if (opening != null) reader.want(opening);
     _readingProblems.remove(id);
     notifyListeners();
     try {
       await reader.run(
         onlyOpenings: opening != null,
-        firstOpening: opening ?? 0,
+        // A service may charge for the others.
+        onlyWanted: opening != null && !readsNewCards,
         onStep: () {
           if (_readers[id] == reader) _saveProfile(id, reader.profile);
         },
@@ -643,17 +650,26 @@ class AppModel extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
-  /// Sorts the openings of a card from before that was done, or that changed,
-  /// once someone starts a chat with it. The chat gets it as soon as it's
-  /// ready, unless the user was faster.
-  void _sortFor(int id, int opening) {
-    if (!readsNewCards ||
-        isReading(id) ||
-        opening >= card(id).greetings.length ||
-        profile(id).openings.containsKey(opening)) {
-      return;
+  /// The opening that has to be sorted before the chat with only this
+  /// [message] can start, if any. The model would copy the way it's written.
+  int? openingToSort(int id, Message message) {
+    if (message.fromUser) return null;
+    final sorted = profile(id).openings;
+    final fits = [
+      for (final (index, text) in card(id).greetings.indexed)
+        if (madeFrom(text, message.reply, plainly: true)) index,
+    ];
+    if (fits.isEmpty || fits.any(sorted.containsKey)) return null;
+    return fits.contains(message.active) ? message.active : fits.first;
+  }
+
+  /// Sorts an [opening] a chat is waiting for, before anything else.
+  void wantOpening(int id, int opening, ModelConnection model) {
+    if (_readers[id] case final reader?) {
+      reader.want(opening);
+    } else {
+      unawaited(readCharacter(id, opening: opening, using: model));
     }
-    unawaited(readCharacter(id, opening: opening));
   }
 
   /// Reads cards that just came in, one after another.
@@ -683,6 +699,13 @@ class AppModel extends ChangeNotifier {
       }
     }
     final id = store.addCharacter(card);
+    // The starter is already written the way chats are.
+    if (identical(card, starter)) {
+      store.setProfile(
+        id,
+        const Profile().withOpening(0, SortedOpening(card.greetings.first)),
+      );
+    }
     notifyListeners();
     return id;
   }
@@ -735,7 +758,6 @@ class AppModel extends ChangeNotifier {
       brought: save?.remembered ?? const [],
     );
     if (save != null) unawaited(_finishNotes(id, save));
-    _sortFor(characterId, opening);
     notifyListeners();
     return id;
   }

@@ -12,7 +12,6 @@ import 'macros.dart';
 import 'message_part.dart';
 import 'moments.dart';
 import 'save_file.dart';
-import 'text_kinds.dart';
 import 'traits.dart';
 
 /// A backup that can't be used, with a reason a person can read.
@@ -816,15 +815,22 @@ class StoryStore {
 
   /// Puts sorted openings into the chats where nothing was said yet.
   void sortOpenings(int characterId, List<String> sorted) {
-    final byWords = {for (final text in sorted) wordsOf(text): text};
+    String sortedOf(String version) {
+      for (final text in sorted) {
+        if (!madeFrom(text, version, plainly: true)) continue;
+        // What was already rolled stays.
+        return madeFrom(text, version) ? version : fillMacros(text);
+      }
+      return version;
+    }
+
     String? better(String? body) {
       if (body == null) return null;
       final old = Message._load(0, body);
       return old.fromUser
           ? body
           : Message.character([
-              for (final version in old.versions)
-                byWords[wordsOf(version)] ?? version,
+              for (final version in old.versions) sortedOf(version),
             ], active: old.active)._body;
     }
 

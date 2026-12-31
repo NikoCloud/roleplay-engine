@@ -134,7 +134,7 @@ class PersonalityScreen extends StatelessWidget {
                 child: Text(
                   app.connection == null
                       ? 'Connect a model'
-                      : left == total
+                      : profile.asked.isEmpty
                       ? 'Read the card'
                       : 'Read the rest',
                 ),

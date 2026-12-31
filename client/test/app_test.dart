@@ -6,6 +6,7 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:roleplay_app/app_model.dart';
 import 'package:roleplay_app/starters.dart';
 
@@ -352,24 +353,57 @@ void main() {
     (tester) async {
       final app = TestApp();
       await app.connect();
-      app.model.readsNewCards = true;
-      app.answer = (_) => '{"1": "direction", "2": "speech"}';
+      var online = false;
+      app.answer = (prompt) => !online
+          ? throw http.ClientException('gone')
+          : prompt.contains('1. She runs.')
+          ? '{"1": "action"}'
+          : '{"1": "direction", "2": "speech"}';
       final id = app.model.addCharacter(
         CharacterCard.fromJson(
           '{"data": {"name": "Ona", "description": "Age: 30.", '
-          '"first_mes": "It rains. Come in!"}}',
+          '"first_mes": "It rains. Come in!", '
+          '"alternate_greetings": ["She runs."]}}',
         ),
       );
       final chat = app.model.startChat(id);
-      for (var i = 0; i < 100 && app.model.isReading(id); i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      String first() => app.model.store.messages(chat).single.reply;
-      expect(first(), '[Scene: It rains.] "Come in!"');
-      expect(app.model.card(id).greetings.single, 'It rains. Come in!');
+      Message first() => app.model.store.messages(chat).single;
+      Finder said(String text) => find.textContaining(text, findRichText: true);
 
+      // Without the model there is no chat, and no wrong format to see.
       await app.open(tester, phone);
+      await tester.tap(find.text('Ona'));
+      await tester.pumpAndSettle();
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(said('Come in!'), findsNothing);
+
+      online = true;
+      await tester.tap(find.text('Try again'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Getting the story ready…'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(said('Come in!'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      expect(said('It rains. "Come in!"'), findsOneWidget);
+      expect(first().reply, '[Scene: It rains.] "Come in!"');
+      expect(app.model.card(id).greetings.first, 'It rains. Come in!');
+
+      // The other opening waits for its own turn.
+      expect(app.model.profile(id).openings.keys, [0]);
+      await tester.tap(find.byTooltip('Later version'));
+      await tester.pump();
+      expect(said('She runs.'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(said('She runs.'), findsOneWidget);
+      expect(first().reply, '*She runs.*');
+      await tester.tap(find.byTooltip('Earlier version'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
       await tester.tap(find.text('Characters'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Ona'));
@@ -390,11 +424,28 @@ void main() {
       await tester.tap(find.text('Action'));
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(first(), '*It rains.* "Come in!"');
+      expect(first().reply, '*It rains.* "Come in!"');
       expect(find.text('Sorted by you'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('a chat without a model asks for one first', (tester) async {
+    final app = TestApp();
+    app.model.startChat(
+      app.model.addCharacter(
+        CharacterCard.fromJson(
+          '{"data": {"name": "Ona", "first_mes": "Come in!"}}',
+        ),
+      ),
+    );
+    await app.open(tester, phone);
+    await tester.tap(find.text('Ona'));
+    await tester.pumpAndSettle();
+    expect(find.text('Connect a model'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('reading a card fills the sheet, and the user can change it', (
     tester,
@@ -536,7 +587,12 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Remember me?');
       await tester.tap(find.byTooltip('Send'));
       await wait(tester);
-      expect(app.prompts.first, contains('Remember me?'));
+      // The opening was sorted before there was a chat.
+      expect(app.prompts.first, contains('You sort the text'));
+      expect(
+        app.prompts.firstWhere((prompt) => !prompt.contains('You sort the')),
+        contains('Remember me?'),
+      );
       expect(app.prompts.join(), isNot(contains('Sam crashed')));
       await tester.pageBack();
       await tester.pumpAndSettle();

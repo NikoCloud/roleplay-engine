@@ -38,6 +38,11 @@ class CardImporter {
     _asking?.cancel();
   }
 
+  /// Openings someone is waiting for. They go before everything else.
+  final _wanted = <int>{};
+
+  void want(int opening) => _wanted.add(opening);
+
   /// Asks what's left, calling [onStep] after each answer. Answers that are
   /// already there, the user's own above all, are never asked again.
   ///
@@ -45,24 +50,12 @@ class CardImporter {
   Future<void> run({
     void Function()? onStep,
     bool onlyOpenings = false,
-    int firstOpening = 0,
+    bool onlyWanted = false,
   }) async {
-    for (final at in {
-      if (firstOpening < card.greetings.length) firstOpening,
-      for (var at = 0; at < Profile.sortedOf(card); at++) at,
-    }) {
-      if (_stopped) return;
-      if (profile.openings.containsKey(at)) continue;
-      final sorted = SortedOpening(await _sort(card.greetings[at]));
-      if (_stopped) return;
-      // The user may have sorted it while the model was thinking.
-      if (!profile.openings.containsKey(at)) {
-        profile = profile.withOpening(at, sorted);
-      }
-      onStep?.call();
-    }
-    if (onlyOpenings) return;
+    await _sortOpenings(onStep, onlyWanted: onlyWanted);
+    if (onlyOpenings || onlyWanted) return;
     for (final section in sheetSections) {
+      await _sortOpenings(onStep, onlyWanted: true);
       if (_stopped) return;
       if (profile.asked.contains(section.id)) continue;
       final found = await _collect(section);
@@ -70,6 +63,7 @@ class CardImporter {
       onStep?.call();
     }
     for (final trait in traitsFor(card)) {
+      await _sortOpenings(onStep, onlyWanted: true);
       if (_stopped) return;
       if (profile.readings.containsKey(trait.id)) continue;
       final reading = await _read(trait);
@@ -80,9 +74,34 @@ class CardImporter {
       onStep?.call();
     }
     for (var at = 0; at < Profile.openingsOf(card); at++) {
+      await _sortOpenings(onStep, onlyWanted: true);
       if (_stopped) return;
       if (profile.starts.containsKey(at)) continue;
       profile = profile.withStart(at, await _start(at));
+      onStep?.call();
+    }
+    await _sortOpenings(onStep, onlyWanted: true);
+  }
+
+  Future<void> _sortOpenings(
+    void Function()? onStep, {
+    required bool onlyWanted,
+  }) async {
+    bool open(int at) =>
+        at < card.greetings.length && !profile.openings.containsKey(at);
+    while (!_stopped) {
+      final at =
+          _wanted.where(open).firstOrNull ??
+          (onlyWanted
+              ? null
+              : [
+                  for (var at = 0; at < Profile.sortedOf(card); at++) at,
+                ].where(open).firstOrNull);
+      if (at == null) return;
+      final sorted = SortedOpening(await _sort(card.greetings[at]));
+      if (_stopped) return;
+      // The user may have sorted it while the model was thinking.
+      if (open(at)) profile = profile.withOpening(at, sorted);
       onStep?.call();
     }
   }

@@ -87,6 +87,7 @@ class _ChatState extends State<_Chat> {
       chat
         ..card = _app.card(widget.characterId)
         ..refreshOpening();
+      _prepare();
       return;
     }
     final chat = _open = ChatSession(
@@ -105,6 +106,7 @@ class _ChatState extends State<_Chat> {
     );
     if (chat.messages.isNotEmpty) _lastOld = chat.messages.last.id;
     chat.onChange = _changed;
+    _prepare();
   }
 
   @override
@@ -116,6 +118,79 @@ class _ChatState extends State<_Chat> {
     _text.dispose();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// The opening this chat waits for. Nothing is shown or sent until the model
+  /// has sorted it, or its way of writing would set the pattern.
+  int? get _waitsFor => _chat.messages.length == 1
+      ? _app.openingToSort(widget.characterId, _chat.messages.single)
+      : null;
+
+  /// What was asked for already, so a failure isn't repeated forever.
+  int? _asked;
+
+  void _prepare() {
+    final opening = _waitsFor;
+    final model = _app.connectionFor(widget.chatId);
+    if (opening == null || model == null) return;
+    if (_asked == opening && _app.readingProblem(widget.characterId) != null) {
+      return;
+    }
+    _asked = opening;
+    // Not now, because it tells this very screen to redraw.
+    scheduleMicrotask(() {
+      if (mounted) _app.wantOpening(widget.characterId, opening, model);
+    });
+  }
+
+  Widget _waiting() {
+    final problem = _app.readingProblem(widget.characterId);
+    final offline = _app.connectionFor(widget.chatId) == null;
+    final failed = problem != null && !_app.isReading(widget.characterId);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: _Lifted(
+          shape: BorderRadius.circular(22),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: const Color(0xEB0E1218),
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!offline && !failed) ...[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                ],
+                Text(
+                  offline
+                      ? 'Connect a model to start. It gets the story ready.'
+                      : failed
+                      ? problem
+                      : 'Getting the story ready…',
+                  textAlign: TextAlign.center,
+                ),
+                if (offline || failed) ...[
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    onPressed: offline
+                        ? () => openConnect(context)
+                        : () {
+                            _asked = null;
+                            _prepare();
+                          },
+                    child: Text(offline ? 'Connect a model' : 'Try again'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// Replies whose other side is shown: the translation, or the original in a
@@ -142,7 +217,12 @@ class _ChatState extends State<_Chat> {
   }
 
   void _translateLast() {
-    if (!_translatesAll || _chat.busy || _chat.translating != null) return;
+    if (!_translatesAll ||
+        _waitsFor != null ||
+        _chat.busy ||
+        _chat.translating != null) {
+      return;
+    }
     final last = _chat.messages.lastOrNull;
     if (last == null || last.fromUser) return;
     if (_chat.translationOf(last, _app.language) != null) return;
@@ -153,6 +233,7 @@ class _ChatState extends State<_Chat> {
     // Follows new text only when the user is already at the bottom.
     final follow = !_scroll.hasClients || _scroll.position.extentAfter < 40;
     setState(() {});
+    _prepare();
     _translateLast();
     if (follow) _toBottom();
   }
@@ -506,6 +587,7 @@ class _ChatState extends State<_Chat> {
     for (final message in _chat.messages) {
       (message.id <= _lastOld ? old : recent).add(message);
     }
+    final waits = _waitsFor != null;
     final look = _app.look;
     final side = look.showArt && _isWide(context)
         ? MediaQuery.sizeOf(context).width * 0.38
@@ -524,12 +606,14 @@ class _ChatState extends State<_Chat> {
           IconButton(
             tooltip: 'Undo the last change',
             icon: const Icon(Icons.undo),
-            onPressed: _chat.canUndo ? _chat.undo : null,
+            onPressed: _chat.canUndo && !waits ? _chat.undo : null,
           ),
           IconButton(
             tooltip: 'Save',
             icon: const Icon(Icons.bookmark_add_outlined),
-            onPressed: _working || _chat.messages.isEmpty ? null : _save,
+            onPressed: _working || waits || _chat.messages.isEmpty
+                ? null
+                : _save,
           ),
           Builder(
             builder: (context) => IconButton(
@@ -592,56 +676,59 @@ class _ChatState extends State<_Chat> {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 780),
-                  child: Column(
-                    children: [
-                      Expanded(
-                        // Old messages grow up from the middle and new ones
-                        // grow down, so a reply never moves what's being read.
-                        child: CustomScrollView(
-                          controller: _scroll,
-                          center: _newest,
-                          anchor: 1,
-                          slivers: [
-                            SliverList.builder(
-                              itemCount: old.length,
-                              itemBuilder: (_, index) =>
-                                  _bubble(old[old.length - 1 - index]),
-                            ),
-                            SliverToBoxAdapter(
-                              key: _newest,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  for (final message in recent)
-                                    _bubble(message),
-                                  if (_chat.busy &&
-                                      _chat.rewriting == null) ...[
-                                    if (look.showThinking)
-                                      _Thinking(_chat.thinking),
-                                    Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: _Bubble(
-                                        fromUser: false,
-                                        child: _Reply(
-                                          _chat.shown(
-                                            _chat.draft!,
-                                            mine: false,
+                  child: waits
+                      ? _waiting()
+                      : Column(
+                          children: [
+                            Expanded(
+                              // Old messages grow up from the middle and new ones
+                              // grow down, so a reply never moves what's being read.
+                              child: CustomScrollView(
+                                controller: _scroll,
+                                center: _newest,
+                                anchor: 1,
+                                slivers: [
+                                  SliverList.builder(
+                                    itemCount: old.length,
+                                    itemBuilder: (_, index) =>
+                                        _bubble(old[old.length - 1 - index]),
+                                  ),
+                                  SliverToBoxAdapter(
+                                    key: _newest,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        for (final message in recent)
+                                          _bubble(message),
+                                        if (_chat.busy &&
+                                            _chat.rewriting == null) ...[
+                                          if (look.showThinking)
+                                            _Thinking(_chat.thinking),
+                                          Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: _Bubble(
+                                              fromUser: false,
+                                              child: _Reply(
+                                                _chat.shown(
+                                                  _chat.draft!,
+                                                  mine: false,
+                                                ),
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                      ),
+                                        ],
+                                      ],
                                     ),
-                                  ],
+                                  ),
                                 ],
                               ),
                             ),
+                            if (_chat.problem != null || _chat.awaitingReply)
+                              _notice(),
+                            _composer(),
                           ],
                         ),
-                      ),
-                      if (_chat.problem != null || _chat.awaitingReply)
-                        _notice(),
-                      _composer(),
-                    ],
-                  ),
                 ),
               ),
             ),
