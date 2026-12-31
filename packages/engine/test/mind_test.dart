@@ -392,6 +392,15 @@ void main() {
         expect(earlierMoments(store, third.chatId).single.text, saved);
       });
 
+      test('what was said a little earlier is there to explain it', () async {
+        await say('Do you like it?');
+        final asked = chat.jobs.lastWhere((job) => job.name == 'moments').sent;
+        final [before, now] = asked.split('</before>');
+        expect(before, contains('I will buy you a boat.'));
+        expect(now, contains('Do you like it?'));
+        expect(now, isNot(contains('I will buy you a boat.')));
+      });
+
       test('undo forgets, and a reroll does too', () async {
         final second = later(after: chatId);
         chat.reroll();

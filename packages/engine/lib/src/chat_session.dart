@@ -442,6 +442,14 @@ class ChatSession {
           remembered: known.length > 40
               ? known.sublist(known.length - 40)
               : known,
+          // Why something matters was often said a little earlier.
+          lead: job.remembers
+              ? storyText(
+                  messages.sublist(from < 6 ? 0 : from - 6, from),
+                  card.name,
+                  persona().nameOr,
+                )
+              : '',
           happened: storyText(
             messages.sublist(from),
             card.name,

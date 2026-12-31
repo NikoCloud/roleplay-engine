@@ -35,6 +35,7 @@ class StoryJob {
     required Facts before,
     required String happened,
     List<Moment> remembered = const [],
+    String lead = '',
   }) {
     final known = [
       for (final name in facts)
@@ -52,6 +53,7 @@ class StoryJob {
         role: 'user',
         content: fillNames(
           '${remembers ? _noted(remembered) : 'Before this:\n{${known.join(', ')}}'}\n\n'
+          '${lead.isEmpty ? '' : '<before>\n$lead\n</before>\n\n'}'
           '<story>\n$happened\n</story>\n\n'
           '$question\n\n'
           '${remembers ? _momentAnswer : _factAnswer}',
@@ -68,8 +70,8 @@ class StoryJob {
 
   static const _momentAnswer =
       'Answer with JSON only: {"moments": ["one short sentence in the past '
-      'tense, with names and the reason behind it, that makes sense on its '
-      'own"]}\n'
+      'tense, with names, that makes sense on its own and says why it '
+      'mattered, also when the reason came up before"]}\n'
       'Most of the time nothing qualifies, and the answer is '
       '{"moments": []}. Never repeat what is already noted.';
 
@@ -118,9 +120,9 @@ const storyJobs = [
     'moments',
     'Things to remember',
     [],
-    'What happened here that {{char}} would still remember in a year, and '
+    'What happened in this part of the story that {{char}} would still remember in a year, and '
         'would tell a friend about? Only promises, firsts, fights, gifts, '
-        'secrets and turning points between {{char}} and {{user}} count, one '
+        'secrets, losses someone shares and turning points between {{char}} and {{user}} count, one '
         'or two at most. Small talk, moods, chores, handing things over and '
         "what was only offered or discussed don't count.",
     remembers: true,
