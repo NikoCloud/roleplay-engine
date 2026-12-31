@@ -12,6 +12,8 @@ export 'src/model_client.dart';
 export 'src/moments.dart';
 export 'src/prompt.dart';
 export 'src/records.dart';
+export 'src/save_export.dart';
+export 'src/save_file.dart';
 export 'src/server_finder.dart';
 export 'src/story_store.dart';
 export 'src/traits.dart';

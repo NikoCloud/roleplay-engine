@@ -9,6 +9,7 @@ class Moment {
     required this.text,
     this.messageId,
     this.print = '',
+    this.origin,
   });
 
   final int id;
@@ -20,6 +21,9 @@ class Moment {
 
   /// Which wording of that reply it's about.
   final String print;
+
+  /// The save it was brought from, or null when it happened in this chat.
+  final String? origin;
 }
 
 /// Stands for the exact wording of the reply at [at], and of what the user
@@ -57,13 +61,6 @@ List<Moment> momentsIn(List<Message> messages, List<Moment> all) {
         moment,
   ];
 }
-
-/// What was remembered in the chats before [chatId], oldest first.
-List<Moment> earlierMoments(StoryStore store, int chatId) => [
-  for (final earlier in store.earlierChats(chatId).reversed)
-    if (store.moments(earlier) case final moments when moments.isNotEmpty)
-      ...momentsIn(store.messages(earlier), moments),
-];
 
 /// The ones worth sending when there are too many: what the talk is about
 /// comes first, and then what happened last. They stay in order.

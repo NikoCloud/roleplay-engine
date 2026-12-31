@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:engine/engine.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'helpers.dart';
@@ -342,6 +345,13 @@ void main() {
     });
 
     group('long-term memory', () {
+      // The clock is too coarse to tell saves this close together apart.
+      var minute = 0;
+      int save(int id, {int? upTo}) => store.addSave(
+        id,
+        upTo: upTo,
+        made: DateTime.utc(2026, 1, 1, 0, minute++),
+      );
       const saved = 'Sam promised Mara a new boat.';
       ChatSession next(int id) {
         final it = open(id);
@@ -363,33 +373,211 @@ void main() {
         momentAnswer = '{"moments": []}';
       });
 
-      int later({int? after}) =>
-          store.startChat(1, greetings: ['Years later.'], remembers: after);
-
-      test(
-        'a later chat remembers, and one that starts fresh does not',
-        () async {
-          final second = next(later(after: store.lastPlayed(1)));
-          await play(second, 'Hello again.');
-          expect(briefOf(second), contains(saved));
-          final fresh = next(later());
-          await play(fresh, 'Hello.');
-          expect(briefOf(fresh), isNot(contains(saved)));
-        },
+      /// Saves [from] and starts another scenario with it.
+      ChatSession later(ChatSession from) => next(
+        store.startChat(
+          1,
+          greetings: ['Years later.'],
+          brought: store.saveFile(save(from.chatId)).remembered,
+        ),
       );
 
-      test('it goes on through several chats, in order', () async {
-        final second = next(later(after: chatId));
+      test('only a save is remembered in another scenario', () async {
+        final second = later(chat);
+        await play(second, 'Hello again.');
+        expect(briefOf(second), contains(saved));
+        final fresh = next(store.startChat(1, greetings: ['Hi.']));
+        await play(fresh, 'Hello.');
+        expect(briefOf(fresh), isNot(contains(saved)));
+      });
+
+      test('it goes on through several scenarios, in order', () async {
+        final second = later(chat);
         momentAnswer = '{"moments": ["The boat arrived."]}';
         await play(second, 'Look outside.');
         momentAnswer = '{"moments": []}';
-        final third = next(later(after: second.chatId));
-        await play(third, 'Morning.');
-        expect(briefOf(third), contains('- $saved\n- The boat arrived.'));
-        // Deleting the middle one forgets only the middle one.
+        final third = later(second);
+        // They have their own copy, whatever happens to the rest.
         second.close();
         store.deleteChat(second.chatId);
-        expect(earlierMoments(store, third.chatId).single.text, saved);
+        for (final save in store.saves(1)) {
+          store.deleteSave(save.id);
+        }
+        await play(third, 'Morning.');
+        expect(briefOf(third), contains('- $saved\n- The boat arrived.'));
+        expect(third.moments, isEmpty);
+      });
+
+      test('a save never changes, and loading carries on from it', () async {
+        nowAnswer = '{"character_place": "the beach"}';
+        await say('Beach?');
+        final id = save(chatId);
+        nowAnswer = '{"character_place": "the attic"}';
+        await say('Attic?');
+        store.deleteChat(chatId);
+        for (var time = 0; time < 2; time++) {
+          final loaded = next(store.startFromSave(1, store.saveFile(id)));
+          expect(loaded.messages, hasLength(5));
+          expect(loaded.now['character_place'], 'the beach');
+          expect(loaded.moments.single.text, saved);
+          expect(loaded.canUndo, isFalse);
+          loaded.reroll();
+          await until(() => !loaded.busy && loaded.working == null);
+        }
+      });
+
+      test('a save from an earlier message knows nothing later', () async {
+        final early = chat.messages.last.id;
+        momentAnswer = '{"moments": ["They broke up."]}';
+        await say('Goodbye.');
+        final kept = store.saveFile(save(chatId, upTo: early));
+        expect(kept.remembered.single.text, saved);
+        expect(kept.messages, hasLength(3));
+        final now = store.saveFile(save(chatId));
+        expect(now.remembered, hasLength(2));
+      });
+
+      /// Saves the chat and writes it out.
+      SaveExport export() =>
+          SaveExport(store.saveFile(save(chatId)), user: 'Sam');
+      ({String name, Uint8List bytes}) file(String name, String text) =>
+          (name: name, bytes: utf8.encode(text));
+
+      test('two files, and the plain one keeps thoughts to itself', () async {
+        store.changeCharacter(
+          1,
+          CharacterCard.fromJson(
+            jsonEncode({
+              'data': {
+                'name': 'Mara',
+                'description': 'Age: 34.',
+                'avatar': 'data:image/png;base64,AAAA',
+                'assets': [
+                  {'type': 'icon', 'uri': 'data:image/png;base64,BBBB'},
+                  {'type': 'icon', 'uri': 'ccdefault:'},
+                ],
+              },
+            }),
+            art: Uint8List.fromList([1, 2, 3]),
+          ),
+        );
+        store
+          ..setProfile(1, profile)
+          ..setChatNote(chatId, 'It is winter.');
+        chat.send(const [
+          MessagePart(PartKind.speech, 'Hi'),
+          MessagePart(PartKind.action, 'waves'),
+          MessagePart(PartKind.thought, 'secretly terrified'),
+        ]);
+        await until(settled);
+        chat.send(const [MessagePart(PartKind.thought, 'only thinking')]);
+        final out = export();
+        expect(out.conversation, isNot(contains('terrified')));
+        expect(out.conversation, isNot(contains('only thinking')));
+        expect(out.conversation, isNot(contains(saved)));
+        expect(out.conversation, contains('Hi *waves*'));
+        for (final line in out.conversation.split('\n')) {
+          expect(jsonDecode(line), isA<Map<String, Object?>>());
+        }
+        expect(out.layer, isNot(contains('base64')));
+        expect(out.layer, contains('ccdefault:'));
+        expect(out.layer, isNot(contains('You are playing')));
+
+        final back = SaveExport.open([(name: 'x.zip', bytes: out.zip)]).single;
+        expect(back.id, out.save.id);
+        expect(back.name, out.save.name);
+        expect(back.note, 'It is winter.');
+        expect(back.sheet.starts, profile.starts);
+        expect(back.card!.art, isNull);
+        // On another device, it plays on as if nothing happened.
+        final other = StoryStore.inMemory();
+        addTearDown(other.close);
+        final there = other.addCharacter(back.card!);
+        final put = other.putSave(there, back);
+        expect(other.putSave(there, back), put);
+        final id = other.startFromSave(there, other.saveFile(put));
+        expect(other.messages(id).map((it) => jsonEncode(it.toJson())), [
+          for (final message in chat.messages) jsonEncode(message.toJson()),
+        ]);
+        expect(
+          momentsIn(other.messages(id), other.moments(id)).single.text,
+          saved,
+        );
+      });
+
+      test('names never collide, and stay the same for one save', () {
+        final first = export(), second = export();
+        expect(first.save.id, isNot(second.save.id));
+        expect(first.fileName, isNot(second.fileName));
+        final id = store.saves(1).first.id;
+        final before = store.saveFile(id).id;
+        store.renameSave(id, 'What / a: *name*?');
+        final renamed = SaveExport(store.saveFile(id), user: 'Sam');
+        expect(renamed.save.id, before);
+        expect(renamed.fileName, startsWith('Mara - What a name - '));
+        expect(renamed.fileName, endsWith(before.substring(0, 16)));
+      });
+
+      test('files find their match by content, not by name', () async {
+        final a = export();
+        await say('Something new.');
+        final b = export();
+        final opened = SaveExport.open([
+          file('1.json', a.layer),
+          file('2.jsonl', b.conversation),
+          file('3.json', b.layer),
+          file('4.jsonl', a.conversation),
+        ]);
+        expect(opened.map((save) => save.id), [a.save.id, b.save.id]);
+        // Two that don't belong together stay apart.
+        final apart = SaveExport.open([
+          file('same.json', a.layer),
+          file('same.jsonl', b.conversation),
+        ]);
+        expect(apart, hasLength(2));
+        expect(apart.first.messages, isEmpty);
+        expect(apart.last.card, isNull);
+      });
+
+      test('either file works alone', () {
+        final out = export();
+        final layer = SaveExport.open([file('a.json', out.layer)]).single;
+        expect(layer.remembered.single.text, saved);
+        expect(layer.card!.name, 'Mara');
+        final talk = SaveExport.open([
+          file('My chat.jsonl', out.conversation),
+        ]).single;
+        expect(talk.name, 'My chat');
+        expect(talk.characterName, 'Mara');
+        expect(talk.messages, hasLength(3));
+        expect(talk.remembered, isEmpty);
+      });
+
+      test('a reply changed in another app loses only its own notes', () async {
+        momentAnswer = '{"moments": ["Sam waved."]}';
+        await say('Bye now.');
+        final out = export();
+        final lines = out.conversation.split('\n');
+        final last = jsonDecode(lines.last) as Map<String, Object?>;
+        lines.last = jsonEncode({...last, 'mes': 'Something else entirely.'});
+        final back = SaveExport.open([
+          file('${out.fileName}.jsonl', lines.join('\n')),
+          file('${out.fileName}.json', out.layer),
+        ]).single;
+        expect(back.messages.last.reply, 'Something else entirely.');
+        expect(back.remembered.single.text, saved);
+        expect(back.id, isNot(out.save.id));
+      });
+
+      test('saves get their own names', () {
+        save(chatId);
+        save(chatId);
+        store.renameChat(chatId, 'The storm');
+        save(chatId);
+        save(chatId);
+        expect(store.saves(1).map((save) => save.name).toSet(), {
+          'Save 1', 'Save 2', 'The storm', 'The storm 2', //
+        });
       });
 
       test('what was said a little earlier is there to explain it', () async {
@@ -402,37 +590,155 @@ void main() {
       });
 
       test('undo forgets, and a reroll does too', () async {
-        final second = later(after: chatId);
+        List<Moment> kept() => store.saveFile(save(chatId)).remembered;
         chat.reroll();
         await until(settled);
-        expect(earlierMoments(store, second), hasLength(1));
+        expect(kept(), hasLength(1));
         server.words = ['Something else.'];
         chat.reroll();
         await until(settled);
-        expect(earlierMoments(store, second), isEmpty);
+        expect(kept(), isEmpty);
         chat.undo();
-        expect(earlierMoments(store, second), isNotEmpty);
+        expect(kept(), isNotEmpty);
         chat
           ..undo()
           ..undo();
-        expect(earlierMoments(store, second), isEmpty);
+        expect(kept(), isEmpty);
       });
 
-      test('a branch takes them along, and no chat remembers itself', () {
-        final branch = store.copyChat(chatId);
-        expect(next(branch).moments.single.text, saved);
-        final second = later(after: chatId);
-        store
-          ..setRemembered(chatId, second)
-          ..setRemembered(chatId, chatId);
-        expect(store.earlierChats(chatId), isEmpty);
-        expect(store.earlierChats(second), [chatId]);
+      test('a branch takes them along', () {
+        final second = later(chat);
+        expect(next(store.copyChat(chatId)).moments.single.text, saved);
+        final branch = next(store.copyChat(second.chatId));
+        expect(branch.brought.single.text, saved);
+        expect(branch.brought.single.origin, 'Save 1');
       });
+    });
 
-      test('an untouched chat is not the last one played', () {
-        later();
-        expect(store.lastPlayed(1), chatId);
-      });
+    test('chats from other apps open, and broken files do not', () {
+      List<SaveFile> read(List<Object?> lines) => SaveExport.open([
+        (
+          name: 'chat.jsonl',
+          bytes: utf8.encode(lines.map(jsonEncode).join('\n')),
+        ),
+      ]);
+      Matcher fails(String text) => throwsA(
+        isA<SaveException>().having((it) => it.message, 'it', contains(text)),
+      );
+      const header = {'user_name': 'Sam', 'character_name': 'Kim'};
+      final it = read([
+        header,
+        {'name': 'Kim', 'is_user': false, 'mes': 'Hi', 'send_date': 'May 1'},
+        {'name': 'Sam', 'is_user': true, 'mes': 'Hey *sits*'},
+        {'name': 'System', 'is_system': true, 'mes': 'Note'},
+        {
+          'name': 'Kim',
+          'mes': {'message': 'Two, edited'},
+          'swipe_id': 1,
+          'swipes': [
+            {'message': 'One'},
+            'Two',
+          ],
+        },
+        {'name': 'Kim', 'mes': 'Odd', 'swipe_id': 7, 'swipes': <String>[]},
+      ]).single;
+      expect(it.characterName, 'Kim');
+      expect(it.messages, hasLength(4));
+      expect(it.messages[1].parts, const [
+        MessagePart(PartKind.speech, 'Hey'),
+        MessagePart(PartKind.action, 'sits'),
+      ]);
+      expect(it.messages[2].versions, ['One', 'Two, edited']);
+      expect(it.messages[3].reply, 'Odd');
+
+      expect(() => read([header]), fails("isn't a save"));
+      expect(() => read([1]), fails("isn't a save"));
+      expect(
+        () => read([
+          header,
+          {'mes': ''},
+        ]),
+        fails('damaged'),
+      );
+      expect(
+        () => SaveExport.open([
+          (name: 'x.zip', bytes: Uint8List.fromList([0x50, 0x4b, 3, 4, 9])),
+        ]),
+        throwsA(isA<SaveException>()),
+      );
+      Map<String, Object?> layer([Map<String, Object?> more = const {}]) => {
+        'format': 'roleplay-engine-layer',
+        'version': 1,
+        'name': 'x',
+        'made': '2026-01-01T00:00:00Z',
+        'character': {
+          'name': 'Kim',
+          'description': 'Likes boats.',
+          'first_mes': 'My boyfriend left.',
+        },
+        ...more,
+      };
+      expect(read([layer()]).single.card!.name, 'Kim');
+      expect(
+        () => read([
+          layer({'version': 9}),
+        ]),
+        fails('newer version'),
+      );
+      expect(
+        () => read([
+          layer({'character': 4}),
+        ]),
+        fails('damaged'),
+      );
+      expect(
+        () => read([
+          layer({
+            'moments': [3],
+          }),
+        ]),
+        fails('damaged'),
+      );
+
+      final kim = read([layer()]).single.card!;
+      SaveFile says(String text) => read([
+        header,
+        {'name': 'Kim', 'mes': 'My boyfriend left.'},
+        {'name': 'Kim', 'mes': text},
+      ]).single;
+      expect(says('She kissed him.').breaksLockOf(kim), isTrue);
+      expect(says('She nods.').breaksLockOf(kim), isFalse);
+    });
+
+    test('chats from 0.5.0 keep what they remembered', () async {
+      final folder = await Directory.systemTemp.createTemp('saves');
+      addTearDown(() => folder.delete(recursive: true));
+      final path = '${folder.path}/s.db';
+      final old = StoryStore.open(path);
+      final id = old.addCharacter(mara);
+      final first = old.startChat(id, greetings: ['Hi']);
+      final second = old.startChat(id, greetings: ['Hi again']);
+      final fresh = old.startChat(id, greetings: ['Hi there']);
+      old
+        ..renameChat(first, 'Day one')
+        ..addMoment(first, 'It rained.')
+        ..addMoment(first, 'Undone.', messageId: 1, print: 'other')
+        ..close();
+      sqlite3.open(path)
+        ..execute('ALTER TABLE moments DROP COLUMN origin')
+        ..execute('DROP TABLE saves')
+        ..execute('UPDATE chats SET remembers = ? WHERE id = ?', [
+          first,
+          second,
+        ])
+        ..execute('PRAGMA user_version = 4')
+        ..close();
+      final store = StoryStore.open(path);
+      addTearDown(store.close);
+      final kept = store.moments(second).single;
+      expect((kept.text, kept.origin), ('It rained.', 'Day one'));
+      expect(store.moments(first), hasLength(2));
+      expect(store.moments(fresh), isEmpty);
     });
 
     test('each opening has its own start', () {

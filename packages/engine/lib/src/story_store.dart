@@ -7,9 +7,23 @@ import 'card.dart';
 import 'facts.dart';
 import 'message_part.dart';
 import 'moments.dart';
+import 'save_file.dart';
 import 'traits.dart';
 
 typedef CharacterInfo = ({int id, String name});
+
+/// A point in a story that never changes.
+typedef SaveInfo = ({
+  int id,
+  int characterId,
+  String name,
+  DateTime made,
+  int opening,
+
+  /// Zero when only the memories came along, without the conversation.
+  int messages,
+  String preview,
+});
 typedef ChatInfo = ({
   int id,
   int characterId,
@@ -30,17 +44,20 @@ class Message {
     : fromUser = false,
       parts = const [];
 
-  factory Message._load(int id, String body) {
-    final json = jsonDecode(body) as Map<String, Object?>;
+  factory Message._load(int id, String body) =>
+      Message.fromJson(jsonDecode(body) as Map<String, Object?>, id: id);
+
+  factory Message.fromJson(Map<String, Object?> json, {int id = 0}) {
     if (json['parts'] case final List<Object?> parts) {
       return Message.user([
         for (final part in parts)
           MessagePart.fromJson(part! as Map<String, Object?>),
       ], id: id);
     }
+    final versions = [...(json['versions']! as List).cast<String>()];
     return Message.character(
-      (json['versions']! as List).cast<String>(),
-      active: json['active']! as int,
+      versions,
+      active: RangeError.checkValidIndex(json['active']! as int, versions),
       id: id,
     );
   }
@@ -56,9 +73,13 @@ class Message {
   String get plainText =>
       fromUser ? parts.map((part) => part.text).join(' ') : reply;
 
-  String get _body => jsonEncode(
-    fromUser ? {'parts': parts} : {'versions': versions, 'active': active},
-  );
+  Map<String, Object?> toJson() => fromUser
+      ? {
+          'parts': [for (final part in parts) part.toJson()],
+        }
+      : {'versions': versions, 'active': active};
+
+  String get _body => jsonEncode(toJson());
 }
 
 enum JobStatus { done, failed, stopped }
@@ -105,6 +126,7 @@ class StoryStore {
     for (var next = version; next < _upgrades.length; next++) {
       _together(() {
         _db.execute(_upgrades[next]);
+        if (next == 4) _keepRemembered();
         _db.userVersion = next + 1;
       });
     }
@@ -157,7 +179,57 @@ class StoryStore {
       message_id INTEGER, print TEXT NOT NULL, text TEXT NOT NULL);
     CREATE INDEX moments_chat ON moments(chat_id, id);
     ''',
+    '''
+    ALTER TABLE moments ADD COLUMN origin TEXT;
+    CREATE TABLE saves(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      character_id INTEGER NOT NULL
+        REFERENCES characters(id) ON DELETE CASCADE,
+      content_id TEXT NOT NULL,
+      name TEXT NOT NULL, made INTEGER NOT NULL, opening INTEGER NOT NULL,
+      messages INTEGER NOT NULL, preview TEXT NOT NULL, body TEXT NOT NULL,
+      UNIQUE(character_id, content_id));
+    CREATE INDEX saves_character ON saves(character_id, made);
+    ''',
   ];
+
+  /// In 0.5.0 a chat was linked to the one before it. Those chats keep what
+  /// they remember, as their own copy.
+  void _keepRemembered() {
+    if (setting('remembers_earlier') != 'no') {
+      final links = {
+        for (final row in _db.select('SELECT id, remembers, title FROM chats'))
+          row['id'] as int: (
+            before: row['remembers'] as int?,
+            title: row['title'] as String,
+          ),
+      };
+      final brought = <int, List<Moment>>{};
+      for (final id in links.keys) {
+        final chain = <int>[];
+        var next = links[id]!.before;
+        while (next != null && next != id && !chain.contains(next)) {
+          chain.add(next);
+          next = links[next]?.before;
+        }
+        brought[id] = [
+          for (final earlier in chain.reversed)
+            for (final moment in momentsIn(messages(earlier), moments(earlier)))
+              Moment(
+                id: 0,
+                chatId: id,
+                text: moment.text,
+                origin: switch (links[earlier]?.title) {
+                  final String title when title.isNotEmpty => title,
+                  _ => 'An earlier chat',
+                },
+              ),
+        ];
+      }
+      brought.forEach(_addMoments);
+    }
+    _db.execute('UPDATE chats SET remembers = NULL');
+  }
 
   final Database _db;
 
@@ -242,20 +314,21 @@ class StoryStore {
   // Chats.
 
   /// Starts with the [opening] of [greetings], and the rest as other
-  /// versions. The character [remembers] an earlier chat, if there is one.
+  /// versions. The character remembers what's [brought] from a save.
   int startChat(
     int characterId, {
     List<String> greetings = const [],
     int opening = 0,
-    int? remembers,
+    List<Moment> brought = const [],
   }) {
     late int id;
     _together(() {
-      _db.execute(
-        'INSERT INTO chats(character_id, used, remembers) VALUES(?, ?, ?)',
-        [characterId, _nextUse(), remembers],
-      );
+      _db.execute('INSERT INTO chats(character_id, used) VALUES(?, ?)', [
+        characterId,
+        _nextUse(),
+      ]);
       id = _db.lastInsertRowId;
+      _addMoments(id, brought);
       // Not logged as a change, so undo can't remove the opening.
       if (greetings.isNotEmpty) {
         _db.execute('INSERT INTO messages(chat_id, body) VALUES(?, ?)', [
@@ -299,9 +372,8 @@ class StoryStore {
     late int copy;
     _together(() {
       _db.execute(
-        'INSERT INTO chats(character_id, used, title, note, remembers) '
-        'SELECT character_id, ?, title, note, remembers FROM chats '
-        'WHERE id = ?',
+        'INSERT INTO chats(character_id, used, title, note) '
+        'SELECT character_id, ?, title, note FROM chats WHERE id = ?',
         [_nextUse(), id],
       );
       copy = _db.lastInsertRowId;
@@ -334,8 +406,9 @@ class StoryStore {
         );
       }
       _db.execute(
-        'INSERT INTO moments(chat_id, print, text) SELECT ?, print, text '
-        'FROM moments WHERE chat_id = ? AND message_id IS NULL ORDER BY id',
+        'INSERT INTO moments(chat_id, print, text, origin) '
+        'SELECT ?, print, text, origin FROM moments '
+        'WHERE chat_id = ? AND message_id IS NULL ORDER BY id',
         [copy, id],
       );
     });
@@ -360,52 +433,180 @@ class StoryStore {
   void setChatNote(int id, String note) =>
       _db.execute('UPDATE chats SET note = ? WHERE id = ?', [note, id]);
 
-  /// What happened in it is forgotten too. Later chats keep what came before.
-  void deleteChat(int id) => _together(() {
-    _db.execute(
-      'UPDATE chats SET remembers = '
-      '(SELECT remembers FROM chats WHERE id = ?) WHERE remembers = ?',
-      [id, id],
+  void deleteChat(int id) =>
+      _db.execute('DELETE FROM chats WHERE id = ?', [id]);
+
+  // Saves: points in a story to go back to, or to bring somewhere else.
+
+  /// The latest first.
+  List<SaveInfo> saves(int characterId) => [
+    for (final row in _db.select(
+      'SELECT id, name, made, opening, messages, preview FROM saves '
+      'WHERE character_id = ? ORDER BY made DESC, id DESC',
+      [characterId],
+    ))
+      (
+        id: row['id'] as int,
+        characterId: characterId,
+        name: row['name'] as String,
+        made: DateTime.fromMillisecondsSinceEpoch(row['made'] as int),
+        opening: row['opening'] as int,
+        messages: row['messages'] as int,
+        preview: row['preview'] as String,
+      ),
+  ];
+
+  /// Saves a chat as it is now, or as it was at the message [upTo].
+  int addSave(int chatId, {int? upTo, DateTime? made}) {
+    final chat = _db.select(
+      'SELECT character_id, title, note FROM chats WHERE id = ?',
+      [chatId],
+    ).single;
+    final characterId = chat['character_id'] as int;
+    final kept = [
+      for (final message in messages(chatId))
+        if (upTo == null || message.id <= upTo) message,
+    ];
+    final at = {
+      for (final (index, message) in kept.indexed) message.id: index + 1,
+    };
+    return putSave(
+      characterId,
+      SaveFile(
+        name: _freeName(characterId, chat['title'] as String),
+        made: made ?? DateTime.now(),
+        note: chat['note'] as String,
+        messages: kept,
+        jobs: [
+          for (final job in jobs(chatId))
+            if (SaveFile.keeps(job) && at.containsKey(job.messageId))
+              JobRecord(
+                messageId: at[job.messageId]!,
+                print: job.print,
+                name: job.name,
+                status: job.status,
+                took: Duration.zero,
+                changes: job.changes,
+              ),
+        ],
+        moments: [
+          for (final moment in moments(chatId))
+            if (moment.messageId == null || at.containsKey(moment.messageId))
+              Moment(
+                id: 0,
+                chatId: 0,
+                text: moment.text,
+                messageId: at[moment.messageId],
+                print: moment.print,
+                origin: moment.origin,
+              ),
+        ],
+      ),
     );
-    _db.execute('DELETE FROM chats WHERE id = ?', [id]);
-  });
+  }
 
-  // Moments: what a character takes along to later chats.
-
-  /// The last chat with this character in which the user said something.
-  int? lastPlayed(int characterId) =>
-      _db.select(
-            'SELECT id FROM chats WHERE character_id = ? AND EXISTS('
-            'SELECT 1 FROM messages WHERE chat_id = chats.id '
-            "AND body LIKE '{\"parts\"%') ORDER BY used DESC LIMIT 1",
-            [characterId],
-          ).firstOrNull?['id']
-          as int?;
-
-  int? _remembered(int id) =>
-      _db.select('SELECT remembers FROM chats WHERE id = ?', [
-            id,
-          ]).firstOrNull?['remembers']
-          as int?;
-
-  /// The chats that [id] remembers, the latest first.
-  List<int> earlierChats(int id) {
-    final found = <int>[];
-    var next = _remembered(id);
-    while (next != null && next != id && !found.contains(next)) {
-      found.add(next);
-      next = _remembered(next);
+  /// The chat's title or "Save", with a number once that's taken.
+  String _freeName(int characterId, String title) {
+    final taken = {for (final save in saves(characterId)) save.name};
+    final base = title.isEmpty ? 'Save' : title;
+    var name = title.isEmpty ? 'Save 1' : title;
+    for (var next = 2; taken.contains(name); next++) {
+      name = '$base $next';
     }
-    return found;
+    return name;
   }
 
-  /// Chooses what came before [id], or nothing. A chat can't remember one
-  /// that remembers it.
-  void setRemembered(int id, int? earlier) {
-    if (earlier == id) return;
-    if (earlier != null && earlierChats(earlier).contains(id)) return;
-    _db.execute('UPDATE chats SET remembers = ? WHERE id = ?', [earlier, id]);
+  /// Puts [save] with a character. The same one twice stays one.
+  int putSave(int characterId, SaveFile save) {
+    final contentId = save.id;
+    final same = _db.select(
+      'SELECT id FROM saves WHERE character_id = ? AND content_id = ?',
+      [characterId, contentId],
+    ).firstOrNull;
+    if (same != null) return same['id'] as int;
+    final last = save.messages.lastOrNull?.plainText ?? '';
+    _db.execute(
+      'INSERT INTO saves(character_id, content_id, name, made, opening, messages, '
+      'preview, body) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        characterId,
+        contentId,
+        save.name.isEmpty ? 'Save' : save.name,
+        save.made.millisecondsSinceEpoch,
+        save.opening,
+        save.messages.length,
+        last.length > 300 ? last.substring(0, 300) : last,
+        jsonEncode(save.toJson()),
+      ],
+    );
+    return _db.lastInsertRowId;
   }
+
+  /// A save with its character, ready to be written to a file.
+  SaveFile saveFile(int id) {
+    final row = _db.select(
+      'SELECT character_id, name, body FROM saves WHERE id = ?',
+      [id],
+    ).single;
+    final save = SaveFile.fromJson(
+      jsonDecode(row['body'] as String) as Map<String, Object?>,
+    );
+    final characterId = row['character_id'] as int;
+    return SaveFile(
+      name: row['name'] as String,
+      made: save.made,
+      note: save.note,
+      messages: save.messages,
+      jobs: save.jobs,
+      moments: save.moments,
+      card: character(characterId),
+      sheet: profile(characterId),
+    );
+  }
+
+  /// A new chat that carries on from [save]. The save stays as it is.
+  int startFromSave(int characterId, SaveFile save) {
+    late int id;
+    _together(() {
+      _db.execute(
+        'INSERT INTO chats(character_id, used, title, note) '
+        'VALUES(?, ?, ?, ?)',
+        [characterId, _nextUse(), save.name, save.note],
+      );
+      id = _db.lastInsertRowId;
+      final ids = <int, int>{};
+      for (final message in save.messages) {
+        _db.execute('INSERT INTO messages(chat_id, body) VALUES(?, ?)', [
+          id,
+          message._body,
+        ]);
+        ids[message.id] = _db.lastInsertRowId;
+      }
+      for (final job in save.jobs) {
+        _insertJob(id, ids[job.messageId]!, job);
+      }
+      _addMoments(id, [
+        for (final moment in save.moments)
+          Moment(
+            id: 0,
+            chatId: id,
+            text: moment.text,
+            messageId: ids[moment.messageId],
+            print: moment.print,
+            origin: moment.origin,
+          ),
+      ]);
+    });
+    return id;
+  }
+
+  void renameSave(int id, String name) =>
+      _db.execute('UPDATE saves SET name = ? WHERE id = ?', [name.trim(), id]);
+
+  void deleteSave(int id) =>
+      _db.execute('DELETE FROM saves WHERE id = ?', [id]);
+
+  // Moments: what a character still knows long after it happened.
 
   /// Every moment ever noted in a chat. See [momentsIn] for those that count.
   List<Moment> moments(int chatId) => [
@@ -420,18 +621,32 @@ class StoryStore {
         text: row['text'] as String,
         messageId: row['message_id'] as int?,
         print: row['print'] as String,
+        origin: row['origin'] as String?,
       ),
   ];
+
+  void _addMoments(int chatId, List<Moment> list) {
+    for (final moment in list) {
+      addMoment(
+        chatId,
+        moment.text,
+        messageId: moment.messageId,
+        print: moment.print,
+        origin: moment.origin,
+      );
+    }
+  }
 
   void addMoment(
     int chatId,
     String text, {
     int? messageId,
     String print = '',
+    String? origin,
   }) => _db.execute(
-    'INSERT INTO moments(chat_id, message_id, print, text) '
-    'VALUES(?, ?, ?, ?)',
-    [chatId, messageId, print, text],
+    'INSERT INTO moments(chat_id, message_id, print, text, origin) '
+    'VALUES(?, ?, ?, ?, ?)',
+    [chatId, messageId, print, text, origin],
   );
 
   void changeMoment(int id, String text) =>
@@ -443,12 +658,22 @@ class StoryStore {
   // Jobs: what was worked out around each reply.
 
   void addJob(int chatId, JobRecord job) {
+    _insertJob(chatId, job.messageId, job);
+    // The full text is only for looking into recent turns.
+    _db.execute(
+      "UPDATE jobs SET sent = '', got = '' WHERE id = (SELECT id FROM jobs "
+      'WHERE chat_id = ? ORDER BY id DESC LIMIT 1 OFFSET 150)',
+      [chatId],
+    );
+  }
+
+  void _insertJob(int chatId, int messageId, JobRecord job) {
     _db.execute(
       'INSERT INTO jobs(chat_id, message_id, print, name, status, ms, sent, '
       'got, changes) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         chatId,
-        job.messageId,
+        messageId,
         job.print,
         job.name,
         job.status.name,
@@ -457,12 +682,6 @@ class StoryStore {
         job.got,
         jsonEncode(job.changes),
       ],
-    );
-    // The full text is only for looking into recent turns.
-    _db.execute(
-      "UPDATE jobs SET sent = '', got = '' WHERE id = (SELECT id FROM jobs "
-      'WHERE chat_id = ? ORDER BY id DESC LIMIT 1 OFFSET 150)',
-      [chatId],
     );
   }
 

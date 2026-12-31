@@ -26,7 +26,6 @@ class ChatSession {
     this.settings = _noSettings,
     this.profile = _noProfile,
     this.keepsTrack = _no,
-    this.remembersEarlier = _yes,
     ModelClient? client,
   }) : _client = client ?? ModelClient() {
     messages = store.messages(chatId);
@@ -46,13 +45,10 @@ class ChatSession {
   /// Whether to work out what changed after each reply.
   final bool Function() keepsTrack;
 
-  /// Whether what happened in earlier chats is brought along.
-  final bool Function() remembersEarlier;
   final ModelClient _client;
 
   static Profile _noProfile() => const Profile();
   static bool _no() => false;
-  static bool _yes() => true;
 
   static ReplySettings _noSettings() => const ReplySettings();
 
@@ -407,7 +403,16 @@ class ChatSession {
   String _printOf(int at) => printOf(messages, at);
 
   /// What this chat has given the character to remember so far.
-  List<Moment> get moments => momentsIn(messages, store.moments(chatId));
+  List<Moment> get moments => [
+    for (final moment in momentsIn(messages, store.moments(chatId)))
+      if (moment.origin == null) moment,
+  ];
+
+  /// What they already remembered when it started, from a save.
+  List<Moment> get brought => [
+    for (final moment in store.moments(chatId))
+      if (moment.origin != null) moment,
+  ];
 
   /// Does the notes for a last reply that was left before they were done.
   Future<void> finishNotes() => _runJobs();
@@ -540,9 +545,7 @@ class ChatSession {
       locked: locked,
       profile: profile(),
       now: _factsAfter(history),
-      earlier: remembersEarlier()
-          ? momentsFor(earlierMoments(store, chatId), recent)
-          : const [],
+      earlier: momentsFor(brought, recent),
       outOfSight: unsent.isEmpty
           ? const []
           : momentsFor([
