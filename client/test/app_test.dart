@@ -1,10 +1,10 @@
-import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:engine/engine.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:reciprocal/app_model.dart';
@@ -124,8 +124,10 @@ void main() {
     await tester.tap(find.byTooltip('Earlier version'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Tea?'), findsOneWidget);
-    await tester.tap(find.byTooltip('Undo the last change'));
-    await tester.tap(find.byTooltip('Undo the last change'));
+    await tester.tap(find.byTooltip('Undo the switch to another version'));
+    await tester.pumpAndSettle();
+    expect(find.text('Undid the switch to another version'), findsOneWidget);
+    await tester.tap(find.byTooltip('Undo the reroll'));
     await tester.pumpAndSettle();
     expect(find.text('2 / 2'), findsNothing);
 
@@ -158,11 +160,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.model.store.messages(chat).last.plainText, 'Hello');
 
-    await tester.longPress(find.textContaining('Hello'));
+    // The button does the same, also from a keyboard.
+    final button = find.byTooltip('Message options').last;
+    Focus.of(
+      tester.element(find.descendant(of: button, matching: find.byType(Icon))),
+    ).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
     expect(app.model.store.messages(chat), hasLength(1));
+    expect(find.byTooltip('Undo the delete'), findsOneWidget);
   });
 
   testWidgets('1,000 messages open at the end, and new text never moves '
@@ -466,7 +475,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(last(first), '*She nods.* "Tea?"');
     expect(find.text('Convert'), findsNothing);
-    await tester.tap(find.byTooltip('Undo the last change'));
+    await tester.tap(find.byTooltip('Undo the change of format'));
     await tester.pumpAndSettle();
     expect(last(first), 'She nods. "Tea?"');
     await tester.pageBack();

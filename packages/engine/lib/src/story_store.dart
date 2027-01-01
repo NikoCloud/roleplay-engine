@@ -13,6 +13,7 @@ import 'macros.dart';
 import 'message_part.dart';
 import 'moments.dart';
 import 'save_file.dart';
+import 'text_kinds.dart';
 import 'traits.dart';
 
 /// A backup that can't be used, with a reason a person can read.
@@ -149,6 +150,9 @@ class Message {
 
   String get _body => jsonEncode(toJson());
 }
+
+/// What the last turn did to a chat, which is what an undo takes back.
+enum LastChange { sent, reply, reroll, longer, version, edit, format, delete }
 
 enum JobStatus { done, failed, stopped }
 
@@ -1331,6 +1335,31 @@ class StoryStore {
   });
 
   bool canUndo(int chatId) => nextTurn(chatId) > 1;
+
+  /// What [undo] would take back, or null when there is nothing.
+  LastChange? lastChange(int chatId) {
+    final rows = _db.select(
+      'SELECT message_id, before, after FROM changes '
+      'WHERE chat_id = ? AND turn = ? ORDER BY id',
+      [chatId, nextTurn(chatId) - 1],
+    );
+    if (rows.isEmpty) return null;
+    final {'before': before as String?, 'after': after as String?} = rows.first;
+    if (after == null) return LastChange.delete;
+    final now = Message._load(0, after);
+    if (before == null) {
+      return now.fromUser ? LastChange.sent : LastChange.reply;
+    }
+    final old = Message._load(0, before);
+    if (now.versions.length > old.versions.length) return LastChange.reroll;
+    if (now.active != old.active) return LastChange.version;
+    if (wordsOf(now.plainText) == wordsOf(old.plainText)) {
+      return LastChange.format;
+    }
+    return !now.fromUser && now.reply.startsWith(old.reply)
+        ? LastChange.longer
+        : LastChange.edit;
+  }
 
   /// Puts back everything the last turn changed.
   void undo(int chatId) => _together(() {

@@ -115,6 +115,7 @@ class _ChatState extends State<_Chat> {
 
   @override
   void dispose() {
+    _undid?.close();
     unawaited(_suggesting?.cancel());
     _open?.close();
     // Refreshes the chat list once this screen is gone.
@@ -390,6 +391,39 @@ class _ChatState extends State<_Chat> {
     ]);
   }
 
+  static String _named(LastChange? change) => switch (change) {
+    LastChange.sent => 'your last message',
+    LastChange.reply => 'the last reply',
+    LastChange.reroll => 'the reroll',
+    LastChange.longer => 'the longer reply',
+    LastChange.version => 'the switch to another version',
+    LastChange.edit => 'the edit',
+    LastChange.format => 'the change of format',
+    LastChange.delete => 'the delete',
+    null => 'the last change',
+  };
+
+  /// A phone never shows what the button is called, so this says it.
+  void _undo() {
+    final what = _named(_chat.lastChange);
+    _chat.undo();
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    final shown = _undid = messenger.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 140),
+        content: Text('Undid $what'),
+      ),
+    );
+    shown.closed.then((_) {
+      if (_undid == shown) _undid = null;
+    });
+  }
+
+  /// Closed with the chat, so it never covers the next one.
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _undid;
+
   /// Saves without asking anything. The name can come later.
   void _save({int? upTo}) {
     final id = _app.saveChat(widget.chatId, upTo: upTo);
@@ -576,7 +610,8 @@ class _ChatState extends State<_Chat> {
           _Thinking(rewriting ? _chat.thinking : _chat.thinkingOf(message)),
         _Bubble(
           fromUser: message.fromUser,
-          onOptions: () => _options(message),
+          onOptions: _working ? null : () => _options(message),
+          hasOptions: true,
           child: rewriting
               ? _Reply(_chat.shown(_chat.draft!, mine: false))
               : message.fromUser
@@ -678,9 +713,9 @@ class _ChatState extends State<_Chat> {
         title: Text(_chat.card.name),
         actions: [
           IconButton(
-            tooltip: 'Undo the last change',
+            tooltip: 'Undo ${_named(_chat.lastChange)}',
             icon: const Icon(Icons.undo),
-            onPressed: _chat.canUndo && !waits ? _chat.undo : null,
+            onPressed: _chat.canUndo && !waits ? _undo : null,
           ),
           IconButton(
             tooltip: 'Save',
@@ -1046,11 +1081,19 @@ class _DarkEdges extends StatelessWidget {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.fromUser, required this.child, this.onOptions});
+  const _Bubble({
+    required this.fromUser,
+    required this.child,
+    this.onOptions,
+    this.hasOptions = false,
+  });
 
   final bool fromUser;
   final Widget child;
   final VoidCallback? onOptions;
+
+  /// Whether it has a button for them, which is off while a reply is written.
+  final bool hasOptions;
 
   /// The corner nearest the speaker is sharper.
   BorderRadius get _shape => BorderRadius.circular(20).copyWith(
@@ -1059,9 +1102,8 @@ class _Bubble extends StatelessWidget {
   );
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(fromUser ? 40 : 8, 4, fromUser ? 8 : 40, 4),
-    child: _Lifted(
+  Widget build(BuildContext context) {
+    final bubble = _Lifted(
       shape: _shape,
       child: Material(
         color: fromUser
@@ -1070,6 +1112,8 @@ class _Bubble extends StatelessWidget {
         borderRadius: _shape,
         child: InkWell(
           borderRadius: _shape,
+          // The button is the one stop for a keyboard.
+          canRequestFocus: false,
           onLongPress: onOptions,
           onSecondaryTap: onOptions,
           child: Padding(
@@ -1078,8 +1122,38 @@ class _Bubble extends StatelessWidget {
           ),
         ),
       ),
-    ),
-  );
+    );
+    // As wide as the gap it sits in, so bubbles keep their size.
+    final side = SizedBox(
+      width: 40,
+      child: hasOptions
+          ? IconButton(
+              tooltip: 'Message options',
+              padding: EdgeInsets.zero,
+              icon: const Icon(
+                Icons.more_vert,
+                size: 20,
+                // Keeps it visible on any picture.
+                shadows: [Shadow(blurRadius: 6), Shadow(blurRadius: 2)],
+              ),
+              onPressed: onOptions,
+            )
+          : null,
+    );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(fromUser ? 0 : 8, 4, fromUser ? 8 : 0, 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        // A long message is read, and left, at its end.
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (fromUser) side,
+          Flexible(child: bubble),
+          if (!fromUser) side,
+        ],
+      ),
+    );
+  }
 }
 
 /// What the model thought before a reply, closed until it's tapped.

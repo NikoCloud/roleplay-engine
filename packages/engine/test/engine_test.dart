@@ -419,11 +419,31 @@ void main() {
       chat.editUser(chat.messages[1], say('hey'));
       chat.delete(chat.messages[0]);
       expect(chat.messages, hasLength(2));
-      chat
-        ..undo()
-        ..undo()
-        ..undo();
+      for (final change in [
+        LastChange.delete,
+        LastChange.edit,
+        LastChange.reroll,
+      ]) {
+        expect(chat.lastChange, change);
+        chat.undo();
+      }
       expect(shape(chat), before);
+
+      expect(chat.lastChange, LastChange.sent);
+      chat.editReply(chat.messages.last, '"Hello there."');
+      expect(chat.lastChange, LastChange.format);
+      server.words = ['More.'];
+      chat.continueReply();
+      await settle(chat);
+      expect(chat.lastChange, LastChange.longer);
+      chat.reroll();
+      await settle(chat);
+      chat.showVersion(chat.messages.last, 0);
+      expect(chat.lastChange, LastChange.version);
+      while (chat.canUndo) {
+        chat.undo();
+      }
+      expect(chat.lastChange, isNull);
     });
 
     test('stopping keeps only what was shown', () async {

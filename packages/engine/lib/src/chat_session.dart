@@ -130,6 +130,9 @@ class ChatSession {
   bool get busy => draft != null;
   bool get canUndo => !busy && store.canUndo(chatId);
 
+  /// What an undo would take back now.
+  LastChange? get lastChange => canUndo ? store.lastChange(chatId) : null;
+
   /// Whether romance and sexual content are off, for either side's age.
   bool get locked =>
       card.ageStatus.locked || _personaAge == AgeStatus.minor || _loreLocks;
