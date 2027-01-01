@@ -1,7 +1,7 @@
 name: reciprocal
 description: "ReciProcal, a roleplay app for phones and computers."
 publish_to: 'none'
-version: 0.8.0+8
+version: 0.8.1+9
 
 environment:
   sdk: ^3.11.4
